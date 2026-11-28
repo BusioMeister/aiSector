@@ -124,7 +124,9 @@ przedziału. Strefy obsydianu są kwadratami wokół środka cuboida. Przy
 specjalnych materiałach obowiązują jednocześnie ogólne prawa budowy lub
 niszczenia z odpowiedniej wysokości i prawo materiału.
 
-- Nowe stoniarki i narzędzia stawia się tylko we własnym cuboidzie.
+- Stoniarkę i obsydianarkę można stawiać także poza cuboidem.
+  Wewnątrz cuboida obowiązują prawa gospodarza. Kopacz fosy, BoyFarmer
+  i SandFarmer działają tylko we własnym cuboidzie.
   Złoty kilof demontuje stoniarkę; inne narzędzia korzystają z praw kopania.
   W zakładce sojuszników lider gospodarza ustawia dwa osobne prawa kopania.
 - `/guildtool fosa|boy|sand` (OP) wydaje narzędzie jednorazowe. Fosa usuwa

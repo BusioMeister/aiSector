@@ -45,11 +45,6 @@ public class GuildRegionListener implements Listener {
         String generator = e.getItemInHand().hasItemMeta() ? e.getItemInHand().getItemMeta().getPersistentDataContainer()
                 .get(GeneratorItems.genKey(plugin), PersistentDataType.STRING) : null;
         boolean stone = "STONE".equalsIgnoreCase(generator);
-        if (stone && !contains(guildManager.getGuildByMember(e.getPlayer().getUniqueId()), e.getBlock().getLocation())) {
-            e.setCancelled(true);
-            deny(e.getPlayer());
-            return;
-        }
         if (blocks.stream().anyMatch(block -> !allowsBlock(e.getPlayer(), block, block.getType(), true, stone))) {
             e.setCancelled(true);
             e.getPlayer().sendMessage(Messages.text("guild-region-listener.nie-mozesz-budowac-na-terenie-tej-gildii"));

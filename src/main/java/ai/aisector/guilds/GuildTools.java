@@ -105,8 +105,12 @@ public final class GuildTools implements Listener, CommandExecutor {
         Player player = event.getPlayer();
         Block block = event.getBlockPlaced();
         Guild guild = guilds.getGuildByMember(player.getUniqueId());
-        if (guild == null || !GuildRegionListener.contains(guild, block.getLocation())
-                || !guilds.allowsAt(player.getUniqueId(), block.getWorld().getName(), block.getX(), block.getZ(), tool.right)) {
+        if (!GuildRegionListener.contains(guild, block.getLocation())) {
+            event.setCancelled(true);
+            player.sendMessage(Messages.text("guild-panel.tool-own-territory", tool.label));
+            return;
+        }
+        if (!guilds.allowsAt(player.getUniqueId(), block.getWorld().getName(), block.getX(), block.getZ(), tool.right)) {
             event.setCancelled(true);
             GuildRegionListener.deny(player);
             return;

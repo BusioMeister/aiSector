@@ -43,7 +43,9 @@ class GuildRankTest {
         assertEquals("MOD", guild.roleOf(member));
         assertTrue(guild.allows(member, PANEL));
         assertFalse(guild.allows(member, INVITE));
-        assertTrue(guild.allows(owner, MANAGE_RANKS));
+        for (GuildRank.Right right : GuildRank.Right.values()) {
+            assertTrue(guild.allows(owner, right), () -> "Leader is missing " + right);
+        }
     }
 
     @Test
