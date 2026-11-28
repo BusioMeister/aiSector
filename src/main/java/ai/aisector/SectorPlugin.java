@@ -203,7 +203,7 @@ public class SectorPlugin extends JavaPlugin {
         // Rejestracja komend
         getCommand("pastetest").setExecutor(new PasteTestCommand(this));
         getCommand("enderchest").setExecutor(new EnderchestCommand());
-        getCommand("ci").setExecutor(new ClearInventoryCommand());
+        getCommand("clear").setExecutor(new ClearInventoryCommand());
         getCommand("repair").setExecutor(new RepairCommand());
         getCommand("naprawkilof").setExecutor(new NaprawKilofCommand());
         getCommand("gamemode").setExecutor(new GameModeCommand());
@@ -272,6 +272,9 @@ public class SectorPlugin extends JavaPlugin {
         getServer().getPluginManager().registerEvents(guildProtection, this);
         guildTools = new ai.aisector.guilds.GuildTools(this, guildProtection);
         getServer().getPluginManager().registerEvents(guildTools, this);
+        var customItems = new CustomItemsCommand(this, guildTools);
+        getCommand("ci").setExecutor(customItems);
+        getServer().getPluginManager().registerEvents(customItems, this);
         for (String name : List.of("ppa", "ghistoria", "guildtool")) getCommand(name).setExecutor(guildTools);
         guildIncognito = new ai.aisector.guilds.GuildIncognito(this);
         guildIncognito.start();

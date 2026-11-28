@@ -24,6 +24,7 @@ public class ClearInventoryCommand implements CommandExecutor {
             player.sendMessage(Messages.text("clear-inventory-command.nie-masz-uprawnien-do-tej-komendy"));
             return true;
         }
+        if (args.length != 0) return false;
 
         // Czyszczenie ekwipunku, zbroi i drugiej ręki
         PlayerInventory inventory = player.getInventory();

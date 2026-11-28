@@ -30,6 +30,8 @@ import org.bukkit.persistence.PersistentDataType;
 
 import java.util.concurrent.TimeUnit;
 import java.util.HashMap;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -356,14 +358,22 @@ public final class GuildTools implements Listener, CommandExecutor {
         if (!player.hasPermission("aisector.guild.tools") || args.length != 1) return;
         try {
             Tool tool = Tool.valueOf(args[0].toUpperCase(java.util.Locale.ROOT));
-            ItemStack item = new ItemStack(tool.item);
-            item.editMeta(meta -> {
-                meta.displayName(Component.text(tool.label));
-                meta.getPersistentDataContainer().set(toolKey, PersistentDataType.STRING, tool.name());
-            });
-            player.getInventory().addItem(item);
+            player.getInventory().addItem(createToolItem(tool));
         } catch (IllegalArgumentException invalid) {
             player.sendMessage(Messages.text("guild-panel.tool-usage"));
         }
+    }
+
+    public List<ItemStack> createToolItems() {
+        return Arrays.stream(Tool.values()).map(this::createToolItem).toList();
+    }
+
+    private ItemStack createToolItem(Tool tool) {
+        ItemStack item = new ItemStack(tool.item);
+        item.editMeta(meta -> {
+            meta.displayName(Component.text(tool.label));
+            meta.getPersistentDataContainer().set(toolKey, PersistentDataType.STRING, tool.name());
+        });
+        return item;
     }
 }

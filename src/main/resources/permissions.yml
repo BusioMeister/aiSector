@@ -4,6 +4,7 @@ permissions:
   - aisector.command.sethome
   - aisector.command.tpa
   - aisector.command.ci
+  - aisector.command.customitems
   - aisector.command.ec.self
   - aisector.command.home
   - aisector.command.naprawkilof

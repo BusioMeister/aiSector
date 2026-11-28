@@ -115,8 +115,13 @@ commands:
     description: Otwiera Enderchest swój lub innego gracza.
     aliases: [ ec ]
   ci:
-    description: Czysci caly ekwipunek gracza.
-    aliases: [ clear ]
+    description: Otwiera katalog niestandardowych przedmiotów.
+    usage: /ci
+    permission: aisector.command.customitems
+  clear:
+    description: Czyści własny ekwipunek, zbroję i drugą rękę.
+    usage: /clear
+    aliases: [ cleareq ]
     permission: aisector.command.ci
   repair:
     description: Naprawia przedmioty.
@@ -160,6 +165,11 @@ commands:
     permission: aisector.command.home
 
 permissions:
+  aisector.command.customitems:
+    default: op
+  aisector.command.ci:
+    description: Allows using /clear to clear your inventory.
+    default: op
   aisector.guild.tools:
     default: op
   aisector.command.spawn.instant:
