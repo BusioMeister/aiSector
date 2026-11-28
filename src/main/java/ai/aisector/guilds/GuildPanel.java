@@ -7,6 +7,8 @@ import ai.aisector.utils.Messages;
 import com.mongodb.client.model.Filters;
 import io.papermc.paper.event.player.AsyncChatEvent;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextDecoration;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Material;
@@ -55,6 +57,14 @@ final class GuildPanel implements Listener {
             inventory.setItem(slot, item(icon, label, lore));
             if (action != null) actions.put(slot, action);
         }
+
+        void permission(int slot, GuildRank.Right right, boolean enabled, BiConsumer<Player, Guild> action) {
+            NamedTextColor color = right.planned() ? NamedTextColor.GRAY : enabled ? NamedTextColor.GREEN : NamedTextColor.RED;
+            String status = right.planned() ? "guild-panel.planned" : enabled ? "guild-panel.enabled" : "guild-panel.disabled";
+            inventory.setItem(slot, item(permissionIcon(right), Component.text(right.label, color),
+                    List.of(Component.text(Messages.text(status), color))));
+            if (action != null) actions.put(slot, action);
+        }
     }
 
     GuildPanel(SectorPlugin plugin) {
@@ -76,30 +86,26 @@ final class GuildPanel implements Listener {
         if (mayManage(player, guild)) {
             menu.button(11, Material.PLAYER_HEAD, Messages.text("guild-panel.assign"), (p, g) -> members(p, g, 0));
             menu.button(15, Material.WRITABLE_BOOK, Messages.text("guild-panel.creator"), this::ranks);
-            if (guild.getOwner().equals(player.getUniqueId())) {
-                menu.button(13, Material.STONE, Messages.text("guild-panel.allied-generators"), this::alliedGenerators);
-            }
         }
         menu.button(22, Material.GRASS_BLOCK, Messages.text("guild-panel.regeneration"),
                 (p, g) -> p.sendMessage(Messages.text("guild-panel.planned")));
         player.openInventory(menu.inventory);
     }
 
-    private void alliedGenerators(Player player, Guild guild) {
+    private void alliedGenerators(Player player, Guild guild, BiConsumer<Player, Guild> back) {
+        if (!guild.getOwner().equals(player.getUniqueId())) return;
         Menu menu = new Menu(player, guild, Messages.text("guild-panel.allied-generators"), 27);
-        menu.button(11, guild.alliedGeneratorAbove50 ? Material.LIME_DYE : Material.GRAY_DYE,
-                GuildRank.Right.ALLIED_GENERATOR_HIGH.label, (p, g) -> {
-                    if (!g.getOwner().equals(p.getUniqueId())) return;
-                    g.alliedGeneratorAbove50 = !g.alliedGeneratorAbove50;
-                    save(p, g, Set.of(), this::alliedGenerators);
-                }, Messages.text(guild.alliedGeneratorAbove50 ? "guild-panel.enabled" : "guild-panel.disabled"));
-        menu.button(15, guild.alliedGeneratorAtOrBelow50 ? Material.LIME_DYE : Material.GRAY_DYE,
-                GuildRank.Right.ALLIED_GENERATOR_LOW.label, (p, g) -> {
-                    if (!g.getOwner().equals(p.getUniqueId())) return;
-                    g.alliedGeneratorAtOrBelow50 = !g.alliedGeneratorAtOrBelow50;
-                    save(p, g, Set.of(), this::alliedGenerators);
-                }, Messages.text(guild.alliedGeneratorAtOrBelow50 ? "guild-panel.enabled" : "guild-panel.disabled"));
-        menu.button(22, Material.ARROW, Messages.text("guild-panel.back"), this::home);
+        menu.permission(11, GuildRank.Right.ALLIED_GENERATOR_HIGH, guild.alliedGeneratorAbove50, (p, g) -> {
+            if (!g.getOwner().equals(p.getUniqueId())) return;
+            g.alliedGeneratorAbove50 = !g.alliedGeneratorAbove50;
+            save(p, g, Set.of(), (viewer, updated) -> alliedGenerators(viewer, updated, back));
+        });
+        menu.permission(15, GuildRank.Right.ALLIED_GENERATOR_LOW, guild.alliedGeneratorAtOrBelow50, (p, g) -> {
+            if (!g.getOwner().equals(p.getUniqueId())) return;
+            g.alliedGeneratorAtOrBelow50 = !g.alliedGeneratorAtOrBelow50;
+            save(p, g, Set.of(), (viewer, updated) -> alliedGenerators(viewer, updated, back));
+        });
+        menu.button(22, Material.ARROW, Messages.text("guild-panel.back"), back);
         player.openInventory(menu.inventory);
     }
 
@@ -217,7 +223,15 @@ final class GuildPanel implements Listener {
     private void edit(Player player, Guild guild, GuildRank rank, GuildRank original) {
         Menu menu = new Menu(player, guild, Messages.text("guild-panel.edit", rank.name()), 27);
         for (var category : GuildRank.Category.values()) {
-            menu.button(10 + category.ordinal(), Material.BOOK, category.label,
+            Material icon = switch (category) {
+                case GENERATORS -> Material.STONE;
+                case SECURITY -> Material.SHIELD;
+                case INTERACTION -> Material.CHEST;
+                case MANAGEMENT -> Material.WRITABLE_BOOK;
+                case TERRITORY -> Material.COMPASS;
+                case OBSIDIAN -> Material.OBSIDIAN;
+            };
+            menu.button(10 + category.ordinal(), icon, category.label,
                     (p, g) -> editCategory(p, g, rank, original, category));
         }
         menu.button(22, Material.EMERALD, Messages.text("guild-panel.save"), (p, g) -> saveRank(p, g, rank, original));
@@ -232,9 +246,13 @@ final class GuildPanel implements Listener {
             if (right.category != category) continue;
             if (right == GuildRank.Right.ALLIED_GENERATOR_HIGH || right == GuildRank.Right.ALLIED_GENERATOR_LOW) continue;
             boolean enabled = rank.rights().contains(right);
-            menu.button(slot++, right.planned() ? Material.CLOCK : enabled ? Material.LIME_DYE : Material.GRAY_DYE, right.label,
-                    right.planned() ? null : (p, g) -> editCategory(p, g, rank.toggle(right), original, category),
-                    Messages.text(right.planned() ? "guild-panel.planned" : enabled ? "guild-panel.enabled" : "guild-panel.disabled"));
+            menu.permission(slot++, right, enabled,
+                    right.planned() ? null : (p, g) -> editCategory(p, g, rank.toggle(right), original, category));
+        }
+        if (category == GuildRank.Category.GENERATORS && guild.getOwner().equals(player.getUniqueId())) {
+            menu.button(53, Material.IRON_CHAIN, Messages.text("guild-panel.allied-generators"),
+                    (p, g) -> alliedGenerators(p, g, (viewer, updated) -> editCategory(viewer, updated, rank, original, category)),
+                    Messages.text("guild-panel.allied-generators-scope"));
         }
         menu.button(49, Material.ARROW, Messages.text("guild-panel.back"), (p, g) -> edit(p, g, rank, original));
         player.openInventory(menu.inventory);
@@ -361,11 +379,70 @@ final class GuildPanel implements Listener {
     }
 
     private static ItemStack item(Material icon, String title, String... lore) {
+        return item(icon, Component.text(title), Arrays.stream(lore)
+                .<Component>map(text -> Component.text(text, NamedTextColor.GRAY)).toList());
+    }
+
+    private static ItemStack item(Material icon, Component title, List<Component> lore) {
         ItemStack result = new ItemStack(icon);
         var meta = result.getItemMeta();
-        meta.displayName(Component.text(title));
-        meta.lore(Arrays.stream(lore).map(text -> (Component) Component.text(text)).toList());
+        meta.displayName(title.decoration(TextDecoration.ITALIC, false));
+        meta.lore(lore.stream().map(line -> line.decoration(TextDecoration.ITALIC, false)).toList());
         result.setItemMeta(meta);
         return result;
+    }
+
+    private static Material permissionIcon(GuildRank.Right right) {
+        return switch (right) {
+            case PLACE -> Material.DEEPSLATE_BRICKS;
+            case PLACE_HIGH -> Material.STONE_BRICKS;
+            case BREAK -> Material.IRON_PICKAXE;
+            case BREAK_HIGH -> Material.DIAMOND_PICKAXE;
+            case BREAK_EDGE -> Material.COBBLESTONE_WALL;
+            case TNT_PLACE, TNT_BREAK -> Material.TNT;
+            case TELEPORT -> Material.ENDER_PEARL;
+            case LAVA_HIGH, LAVA_LOW -> Material.LAVA_BUCKET;
+            case WATER_HIGH, WATER_LOW -> Material.WATER_BUCKET;
+            case SWITCH -> Material.LEVER;
+            case GRAVEL, GRAVEL_BREAK -> Material.GRAVEL;
+            case SAND, SAND_BREAK -> Material.SAND;
+            case REDSTONE, REDSTONE_BREAK -> Material.REDSTONE;
+            case REDSTONE_BLOCK, REDSTONE_BLOCK_BREAK -> Material.REDSTONE_BLOCK;
+            case LAPIS, LAPIS_BREAK -> Material.LAPIS_BLOCK;
+            case COAL, COAL_BREAK -> Material.COAL_BLOCK;
+            case STRING, STRING_BREAK -> Material.STRING;
+            case IGNITE -> Material.FLINT_AND_STEEL;
+            case CHEST -> Material.CHEST;
+            case FURNACE_OPEN, FURNACE_EDIT, FURNACE_BREAK -> Material.FURNACE;
+            case BEACON_PLACE, BEACON_BREAK -> Material.BEACON;
+            case DISPENSER -> Material.DISPENSER;
+            case HOPPER -> Material.HOPPER;
+            case ANVIL -> Material.ANVIL;
+            case LOCK_OPEN -> Material.TRAPPED_CHEST;
+            case LOCK_CREATE -> Material.OAK_SIGN;
+            case GENERATOR_BREAK -> Material.GOLDEN_PICKAXE;
+            case GENERATOR_PLACE, GENERATOR_HIGH, GENERATOR_LOW, ALLIED_GENERATOR_HIGH, ALLIED_GENERATOR_LOW -> Material.STONE;
+            case TRENCH -> Material.MUD;
+            case BOY -> Material.CRYING_OBSIDIAN;
+            case SAND_FARMER -> Material.RED_SAND;
+            case OBSIDIAN_50, OBSIDIAN_70, OBSIDIAN_90, OBSIDIAN_EDGE, OBSIDIAN_LOW, OBSIDIAN_BREAK_LOW -> Material.OBSIDIAN;
+            case INVITE -> Material.PLAYER_HEAD;
+            case KICK -> Material.IRON_BOOTS;
+            case PANEL -> Material.BOOK;
+            case MANAGE_RANKS -> Material.WRITABLE_BOOK;
+            case COLLECTIONS -> Material.BUNDLE;
+            case STORAGE, STORAGE_CONFIGURE -> Material.BARREL;
+            case LOGBLOCK -> Material.WRITTEN_BOOK;
+            case SET_HOME -> Material.LODESTONE;
+            case HOME -> Material.RED_BED;
+            case PVP -> Material.IRON_SWORD;
+            case PVP_ALLIES -> Material.GOLDEN_SWORD;
+            case ALLY_CHAT -> Material.PAPER;
+            case ANNOUNCE -> Material.BELL;
+            case ALLIANCE -> Material.WHITE_BANNER;
+            case INCOGNITO_SEE -> Material.SPYGLASS;
+            case WAYPOINT -> Material.COMPASS;
+            case REGENERATE -> Material.GRASS_BLOCK;
+        };
     }
 }
