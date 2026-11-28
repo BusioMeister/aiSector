@@ -13,6 +13,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /** Loads only a bounded number of candidate chunks; checks terrain on the server thread. */
 public final class RandomSurfaceLanding {
@@ -21,37 +22,37 @@ public final class RandomSurfaceLanding {
 
     public RandomSurfaceLanding(SectorPlugin plugin) { this.plugin = plugin; }
 
-    public void find(Player player, Location seed, Sector sector, Consumer<Location> result) {
-        check(player, seed.getWorld(), sector, seed.getBlockX(), seed.getBlockZ(), ATTEMPTS, result);
+    public void find(Player player, Location seed, Sector sector, Predicate<Location> allowed, Consumer<Location> result) {
+        check(player, seed.getWorld(), sector, seed.getBlockX(), seed.getBlockZ(), ATTEMPTS, allowed, result);
     }
 
     /** Try the first candidate chunk before the backend sends its initial player position. */
-    public CompletableFuture<Location> prepare(Location seed, Sector sector) {
+    public CompletableFuture<Location> prepare(Location seed, Sector sector, Predicate<Location> allowed) {
         var result = new CompletableFuture<Location>();
         World world = seed.getWorld();
         int x = seed.getBlockX(), z = seed.getBlockZ();
         world.getChunkAtAsync(x >> 4, z >> 4).whenComplete((chunk, error) -> onMainThread(() -> {
             if (result.isDone()) return;
             if (error != null) result.completeExceptionally(error);
-            else result.complete(world.isChunkLoaded(x >> 4, z >> 4) ? findInChunk(world, sector, x, z) : null);
+            else result.complete(world.isChunkLoaded(x >> 4, z >> 4) ? findInChunk(world, sector, x, z, allowed) : null);
         }));
         return result.orTimeout(1200, TimeUnit.MILLISECONDS);
     }
 
     private void check(Player player, World world, Sector sector, int x, int z, int remaining,
-                       Consumer<Location> result) {
+                        Predicate<Location> allowed, Consumer<Location> result) {
         world.getChunkAtAsync(x >> 4, z >> 4).orTimeout(3, TimeUnit.SECONDS).whenComplete((chunk, error) ->
                 onMainThread(() -> {
                     if (!player.isOnline() || Bukkit.getPlayer(player.getUniqueId()) != player) return;
                     Location safe = error == null && world.isChunkLoaded(x >> 4, z >> 4)
-                            ? findInChunk(world, sector, x, z) : null;
+                            ? findInChunk(world, sector, x, z, allowed) : null;
                     if (safe != null || remaining == 1) {
                         result.accept(safe);
                         return;
                     }
                     var random = ThreadLocalRandom.current();
                     check(player, world, sector, SpawnLayout.coordinate(random, sector.getMinX(), sector.getMaxX()),
-                            SpawnLayout.coordinate(random, sector.getMinZ(), sector.getMaxZ()), remaining - 1, result);
+                            SpawnLayout.coordinate(random, sector.getMinZ(), sector.getMaxZ()), remaining - 1, allowed, result);
                 }));
     }
 
@@ -62,9 +63,9 @@ public final class RandomSurfaceLanding {
         else BukkitTaskScheduler.execute(plugin, task);
     }
 
-    private static Location findInChunk(World world, Sector sector, int x, int z) {
+    private Location findInChunk(World world, Sector sector, int x, int z, Predicate<Location> allowed) {
         Location first = insideLandingArea(sector, x, z) ? safeAt(world, x, z) : null;
-        if (first != null) return first;
+        if (first != null && allowed.test(first)) return first;
         // Visit every column exactly once with a random offset and an odd stride.
         int start = ThreadLocalRandom.current().nextInt(256);
         int baseX = x & ~15, baseZ = z & ~15;
@@ -73,7 +74,7 @@ public final class RandomSurfaceLanding {
             int px = baseX + (index & 15), pz = baseZ + (index >> 4);
             if (!insideLandingArea(sector, px, pz) || (px == x && pz == z)) continue;
             Location safe = safeAt(world, px, pz);
-            if (safe != null) return safe;
+            if (safe != null && allowed.test(safe)) return safe;
         }
         return null;
     }

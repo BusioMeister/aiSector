@@ -14,6 +14,10 @@ public class User {
     private boolean flying = false;
     private boolean vanished = false;
     private boolean combatBypass;
+    private boolean incognito;
+
+    public boolean isIncognito() { return incognito; }
+    public void setIncognito(boolean value) { incognito = value; }
 
     public boolean hasCombatBypass() { return combatBypass; }
     public void setCombatBypass(boolean combatBypass) { this.combatBypass = combatBypass; }

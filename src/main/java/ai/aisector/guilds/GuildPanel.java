@@ -64,8 +64,8 @@ final class GuildPanel implements Listener {
 
     void open(Player player, User user) {
         Guild guild = user.hasGuild() ? guilds.getGuild(user.getGuildTag()) : null;
-        if (guild == null || !player.getUniqueId().equals(guild.getOwner())) {
-            player.sendMessage(Messages.text("guild-panel.only-leader"));
+        if (guild == null || !guild.allows(player.getUniqueId(), GuildRank.Right.PANEL)) {
+            GuildRegionListener.deny(player);
             return;
         }
         home(player, guild);
@@ -73,8 +73,33 @@ final class GuildPanel implements Listener {
 
     private void home(Player player, Guild guild) {
         Menu menu = new Menu(player, guild, Messages.text("guild-panel.title", guild.getTag()), 27);
-        menu.button(11, Material.PLAYER_HEAD, Messages.text("guild-panel.assign"), (p, g) -> members(p, g, 0));
-        menu.button(15, Material.WRITABLE_BOOK, Messages.text("guild-panel.creator"), this::ranks);
+        if (mayManage(player, guild)) {
+            menu.button(11, Material.PLAYER_HEAD, Messages.text("guild-panel.assign"), (p, g) -> members(p, g, 0));
+            menu.button(15, Material.WRITABLE_BOOK, Messages.text("guild-panel.creator"), this::ranks);
+            if (guild.getOwner().equals(player.getUniqueId())) {
+                menu.button(13, Material.STONE, Messages.text("guild-panel.allied-generators"), this::alliedGenerators);
+            }
+        }
+        menu.button(22, Material.GRASS_BLOCK, Messages.text("guild-panel.regeneration"),
+                (p, g) -> p.sendMessage(Messages.text("guild-panel.planned")));
+        player.openInventory(menu.inventory);
+    }
+
+    private void alliedGenerators(Player player, Guild guild) {
+        Menu menu = new Menu(player, guild, Messages.text("guild-panel.allied-generators"), 27);
+        menu.button(11, guild.alliedGeneratorAbove50 ? Material.LIME_DYE : Material.GRAY_DYE,
+                GuildRank.Right.ALLIED_GENERATOR_HIGH.label, (p, g) -> {
+                    if (!g.getOwner().equals(p.getUniqueId())) return;
+                    g.alliedGeneratorAbove50 = !g.alliedGeneratorAbove50;
+                    save(p, g, Set.of(), this::alliedGenerators);
+                }, Messages.text(guild.alliedGeneratorAbove50 ? "guild-panel.enabled" : "guild-panel.disabled"));
+        menu.button(15, guild.alliedGeneratorAtOrBelow50 ? Material.LIME_DYE : Material.GRAY_DYE,
+                GuildRank.Right.ALLIED_GENERATOR_LOW.label, (p, g) -> {
+                    if (!g.getOwner().equals(p.getUniqueId())) return;
+                    g.alliedGeneratorAtOrBelow50 = !g.alliedGeneratorAtOrBelow50;
+                    save(p, g, Set.of(), this::alliedGenerators);
+                }, Messages.text(guild.alliedGeneratorAtOrBelow50 ? "guild-panel.enabled" : "guild-panel.disabled"));
+        menu.button(22, Material.ARROW, Messages.text("guild-panel.back"), this::home);
         player.openInventory(menu.inventory);
     }
 
@@ -126,17 +151,19 @@ final class GuildPanel implements Listener {
     private void choose(Player player, Guild guild, UUID member, int page) {
         if (member.equals(guild.getOwner()) || !guild.getMembers().contains(member)) return;
         Menu menu = new Menu(player, guild, Messages.text("guild-panel.assign"), 36);
-        List<GuildRank> options = new ArrayList<>(List.of(GuildRank.DEPUTY, GuildRank.MASTER, GuildRank.RECRUIT));
-        options.addAll(guild.customRanks().values());
+        List<GuildRank> options = new ArrayList<>(List.of(guild.configuredRank(GuildRank.MASTER), guild.configuredRank(GuildRank.RECRUIT)));
+        if (player.getUniqueId().equals(guild.getOwner())) options.addFirst(guild.configuredRank(GuildRank.DEPUTY));
+        guild.customRanks().values().stream().filter(rank -> !rank.isDefault()).forEach(options::add);
+        options.removeIf(rank -> !canAssign(player, guild, member, rank));
         for (int i = 0; i < options.size(); i++) {
             GuildRank rank = options.get(i);
-            menu.button(i, rank == GuildRank.DEPUTY ? Material.GOLD_INGOT : Material.NAME_TAG, rank.name(), (p, g) -> {
+            menu.button(i, rank.id().equals(GuildRank.DEPUTY.id()) ? Material.GOLD_INGOT : Material.NAME_TAG, rank.name(), (p, g) -> {
                 if (member.equals(g.getOwner()) || !g.getMembers().contains(member)) return;
                 GuildRank actual = iRank(g, rank.id());
-                if (actual == null) return;
+                if (actual == null || !canAssign(p, g, member, actual)) return;
                 Set<UUID> changed = new HashSet<>();
                 changed.add(member);
-                if (actual == GuildRank.DEPUTY && g.getDeputy() != null) changed.add(g.getDeputy());
+                if (actual.id().equals(GuildRank.DEPUTY.id()) && g.getDeputy() != null) changed.add(g.getDeputy());
                 g.assignRank(member, actual);
                 save(p, g, changed, (viewer, updated) -> members(viewer, updated, page));
             }, rightsLore(rank));
@@ -147,24 +174,33 @@ final class GuildPanel implements Listener {
 
     private static GuildRank iRank(Guild guild, String id) {
         return switch (id) {
-            case "deputy" -> GuildRank.DEPUTY;
-            case "master" -> GuildRank.MASTER;
-            case "recruit" -> GuildRank.RECRUIT;
+            case "deputy" -> guild.configuredRank(GuildRank.DEPUTY);
+            case "master" -> guild.configuredRank(GuildRank.MASTER);
+            case "recruit" -> guild.configuredRank(GuildRank.RECRUIT);
             default -> guild.customRanks().get(id);
         };
     }
 
     private void ranks(Player player, Guild guild) {
+        if (!mayManage(player, guild)) return;
         Menu menu = new Menu(player, guild, Messages.text("guild-panel.creator"), 36);
         int slot = 0;
-        for (GuildRank rank : guild.customRanks().values()) {
+        List<GuildRank> editable = new ArrayList<>();
+        if (player.getUniqueId().equals(guild.getOwner())) {
+            editable.addAll(List.of(guild.configuredRank(GuildRank.DEPUTY), guild.configuredRank(GuildRank.MASTER),
+                    guild.configuredRank(GuildRank.RECRUIT)));
+        }
+        guild.customRanks().values().stream().filter(rank -> !rank.isDefault() && canEditRank(player, guild, rank))
+                .forEach(editable::add);
+        for (GuildRank rank : editable) {
             menu.button(slot++, Material.BOOK, rank.name(), (p, g) -> {
-                GuildRank current = g.customRanks().get(rank.id());
-                if (current != null) edit(p, g, current, current);
+                GuildRank current = iRank(g, rank.id());
+                if (current != null && canEditRank(p, g, current))
+                    edit(p, g, current, g.customRanks().get(rank.id()));
             }, rightsLore(rank));
         }
         menu.button(30, Material.EMERALD, Messages.text("guild-panel.new"), (p, g) -> {
-            if (g.customRanks().size() >= MAX_CUSTOM) {
+            if (customCount(g) >= MAX_CUSTOM) {
                 p.sendMessage(Messages.text("guild-panel.limit", MAX_CUSTOM));
                 return;
             }
@@ -180,24 +216,50 @@ final class GuildPanel implements Listener {
 
     private void edit(Player player, Guild guild, GuildRank rank, GuildRank original) {
         Menu menu = new Menu(player, guild, Messages.text("guild-panel.edit", rank.name()), 27);
-        for (GuildRank.Right right : GuildRank.Right.values()) {
-            boolean enabled = rank.rights().contains(right);
-            menu.button(10 + right.ordinal(), enabled ? Material.LIME_DYE : Material.GRAY_DYE, right.label,
-                    (p, g) -> edit(p, g, rank.toggle(right), original),
-                    Messages.text(enabled ? "guild-panel.enabled" : "guild-panel.disabled"));
+        for (var category : GuildRank.Category.values()) {
+            menu.button(10 + category.ordinal(), Material.BOOK, category.label,
+                    (p, g) -> editCategory(p, g, rank, original, category));
         }
-        menu.button(22, Material.EMERALD, Messages.text("guild-panel.save"), (p, g) -> {
-            if (!Objects.equals(g.customRanks().get(rank.id()), original)
-                    || original == null && (g.customRanks().size() >= MAX_CUSTOM || g.customRanks().values().stream()
-                    .anyMatch(existing -> existing.name().equalsIgnoreCase(rank.name())))) {
-                p.sendMessage(Messages.text("guild-panel.changed"));
-                return;
-            }
-            g.customRanks().put(rank.id(), rank);
-            save(p, g, Set.of(), this::ranks);
-        });
+        menu.button(22, Material.EMERALD, Messages.text("guild-panel.save"), (p, g) -> saveRank(p, g, rank, original));
         menu.button(26, Material.BARRIER, Messages.text("guild-panel.back"), this::ranks);
         player.openInventory(menu.inventory);
+    }
+
+    private void editCategory(Player player, Guild guild, GuildRank rank, GuildRank original, GuildRank.Category category) {
+        Menu menu = new Menu(player, guild, category.label + " • " + rank.name(), 54);
+        int slot = 0;
+        for (GuildRank.Right right : GuildRank.Right.values()) {
+            if (right.category != category) continue;
+            if (right == GuildRank.Right.ALLIED_GENERATOR_HIGH || right == GuildRank.Right.ALLIED_GENERATOR_LOW) continue;
+            boolean enabled = rank.rights().contains(right);
+            menu.button(slot++, right.planned() ? Material.CLOCK : enabled ? Material.LIME_DYE : Material.GRAY_DYE, right.label,
+                    right.planned() ? null : (p, g) -> editCategory(p, g, rank.toggle(right), original, category),
+                    Messages.text(right.planned() ? "guild-panel.planned" : enabled ? "guild-panel.enabled" : "guild-panel.disabled"));
+        }
+        menu.button(49, Material.ARROW, Messages.text("guild-panel.back"), (p, g) -> edit(p, g, rank, original));
+        player.openInventory(menu.inventory);
+    }
+
+    private void saveRank(Player p, Guild g, GuildRank rank, GuildRank original) {
+        if (!mayManage(p, g)) return;
+        boolean owner = p.getUniqueId().equals(g.getOwner());
+        if (!owner && (rank.isDefault() || !canEditRank(p, g, rank)
+                || original != null && !canEditRank(p, g, original))) {
+            GuildRegionListener.deny(p);
+            return;
+        }
+        if (!Objects.equals(g.customRanks().get(rank.id()), original)
+                || original == null && !rank.isDefault() && (customCount(g) >= MAX_CUSTOM || g.customRanks().values().stream()
+                .anyMatch(existing -> existing.name().equalsIgnoreCase(rank.name())))) {
+            p.sendMessage(Messages.text("guild-panel.changed"));
+            return;
+        }
+        g.customRanks().put(rank.id(), rank);
+        save(p, g, Set.of(), this::ranks);
+    }
+
+    private static long customCount(Guild guild) {
+        return guild.customRanks().values().stream().filter(rank -> !rank.isDefault()).count();
     }
 
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
@@ -209,7 +271,8 @@ final class GuildPanel implements Listener {
         String value = PlainTextComponentSerializer.plainText().serialize(event.message()).strip();
         BukkitTaskScheduler.execute(plugin, () -> {
             Guild guild = guilds.getGuild(prompt.tag());
-            if (!player.isOnline() || !authorized(player, guild, prompt.generation())) return;
+            if (!player.isOnline() || plugin.isShutdownDraining() || !authorized(player, guild, prompt.generation())
+                    || !mayManage(player, guild)) return;
             if (value.equalsIgnoreCase("anuluj")) { ranks(player, guild); return; }
             if (!value.matches("[\\p{L}\\p{N} _-]{2,20}") || List.of(GuildRank.LEADER, GuildRank.DEPUTY, GuildRank.MASTER, GuildRank.RECRUIT)
                     .stream().anyMatch(rank -> rank.name().equalsIgnoreCase(value))
@@ -236,7 +299,7 @@ final class GuildPanel implements Listener {
         Bukkit.getScheduler().runTask(plugin, () -> {
             Guild guild = guilds.getGuild(menu.tag);
             if (!player.isOnline() || player.getOpenInventory().getTopInventory().getHolder() != menu
-                    || plugin.isCombatTagged(player) || plugin.getUserManager().isTransferPending(player)) return;
+                    || plugin.isShutdownDraining() || plugin.isCombatTagged(player) || plugin.getUserManager().isTransferPending(player)) return;
             if (!authorized(player, guild, menu.generation)) { player.closeInventory(); return; }
             if (guilds.isPersistencePending(menu.tag) || guilds.permissionsRefreshing(menu.tag)) {
                 player.sendMessage(Messages.text("guild-panel.saving"));
@@ -253,7 +316,26 @@ final class GuildPanel implements Listener {
 
     private static boolean authorized(Player player, Guild guild, String generation) {
         return guild != null && Objects.equals(guild.getPersistenceGeneration(), generation)
-                && player.getUniqueId().equals(guild.getOwner()) && guild.getMembers().contains(player.getUniqueId());
+                && guild.allows(player.getUniqueId(), GuildRank.Right.PANEL);
+    }
+
+    private static boolean mayManage(Player player, Guild guild) {
+        return guild.allows(player.getUniqueId(), GuildRank.Right.MANAGE_RANKS);
+    }
+
+    private static boolean canEditRank(Player player, Guild guild, GuildRank rank) {
+        return mayManage(player, guild) && (player.getUniqueId().equals(guild.getOwner())
+                || !rank.rights().contains(GuildRank.Right.MANAGE_RANKS)
+                && guild.rank(player.getUniqueId()).rights().containsAll(rank.rights()));
+    }
+
+    private static boolean canAssign(Player player, Guild guild, UUID member, GuildRank rank) {
+        if (!mayManage(player, guild) || member.equals(guild.getOwner())) return false;
+        if (player.getUniqueId().equals(guild.getOwner())) return true;
+        GuildRank current = guild.rank(member);
+        return !member.equals(player.getUniqueId()) && current != null
+                && !current.id().equals(GuildRank.DEPUTY.id()) && !rank.id().equals(GuildRank.DEPUTY.id())
+                && canEditRank(player, guild, current) && canEditRank(player, guild, rank);
     }
 
     private void save(Player player, Guild guild, Set<UUID> changed, BiConsumer<Player, Guild> success) {
@@ -274,7 +356,8 @@ final class GuildPanel implements Listener {
     }
 
     private static String[] rightsLore(GuildRank rank) {
-        return rank.rights().stream().sorted().map(right -> right.label).toArray(String[]::new);
+        return rank.rights().stream().filter(right -> !right.planned()).sorted().limit(8)
+                .map(right -> right.label).toArray(String[]::new);
     }
 
     private static ItemStack item(Material icon, String title, String... lore) {

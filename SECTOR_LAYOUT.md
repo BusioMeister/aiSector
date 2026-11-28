@@ -113,11 +113,67 @@ nachodzić na inne ani przecinać granicy sektora. Środek starszej gildii
 jest odczytywany z poprzedniego domu, jeśli nie ma osobnego zapisu terenu.
 `/g ustawdom` zmienia wyłącznie cel teleportacji wewnątrz własnego cuboida.
 
-`/g panel` jest dla lidera. Nadawanie rang wyświetla główki członków, również
-offline. Lider zachowuje wyłączność na zarządzanie rangami, rozwiązanie
-gildii i przekazanie przywództwa. Vlider ma pozostałe uprawnienia,
+`/g panel` udostępnia funkcje według rangi. Nadawanie rang wyświetla główki
+członków, również offline. Lider może przyznać zarządzanie rangami, ale tylko
+on może przyznać rangę Vlidera lub delegować samo zarządzanie rangami. Rozwiązanie
+gildii i przekazanie przywództwa pozostają wyłącznie dla lidera. Vlider ma pozostałe uprawnienia,
 Mistrz dodatkowo zaprasza, a Rekrut może stawiać i niszczyć bloki.
-Kreator pozwala wybrać uprawnienia własnej rangi.
+Lider może edytować prawa Vlidera, Mistrza i Rekruta oraz tworzyć własne rangi.
+Kreator grupuje prawa w sześciu kategoriach. Y50 należy do niższego
+przedziału. Strefy obsydianu są kwadratami wokół środka cuboida. Przy
+specjalnych materiałach obowiązują jednocześnie ogólne prawa budowy lub
+niszczenia z odpowiedniej wysokości i prawo materiału.
+
+- Nowe stoniarki i narzędzia stawia się tylko we własnym cuboidzie.
+  Złoty kilof demontuje stoniarkę; inne narzędzia korzystają z praw kopania.
+  W zakładce sojuszników lider gospodarza ustawia dwa osobne prawa kopania.
+- `/guildtool fosa|boy|sand` (OP) wydaje narzędzie jednorazowe. Fosa usuwa
+  bloki bez dropu do pierwszej skały macierzystej, pojemnika, generatora lub
+  bloku, na którego zniszczenie gracz nie ma uprawnień. Farmery analogicznie
+  wypełniają wolną przestrzeń pod sobą obsydianem lub piaskiem.
+- `[LOCK]` umieszcza się w pierwszej linii tabliczki na boku lub na skrzynce.
+  Własną tabliczkę może zdjąć właściciel lub lider gospodarza.
+- `/ghistoria` pokazuje historię wskazanego bloku, a `/ghistoria x y z`
+  również historię miejsca po zniszczonym bloku. Jeżeli świat jest obsługiwany
+  przez LogBlock, komenda czyta LogBlock; bez niego aiSector zapisuje i
+  pokazuje podstawową historię stawiania i kopania we własnym cuboidzie.
+- `/ppa` rozsyła członkom gildii punkt pomocy ważny 60 s. Na pasku jest sektor
+  i pozycja, a w docelowym świecie także kierunek i odległość. Kliknięcie
+  wiadomości kopiuje współrzędne.
+- `/g magazyn ustaw` i `/g zbiorka ustaw` oznaczają wskazaną pustą beczkę
+  we własnym cuboidzie. Wpłacać mogą członkowie, odbiór wymaga osobnego
+  prawa dla magazynu lub zbiórki. Aby zdjąć oznaczenie, opróżnij i zamknij
+  beczkę, po czym użyj odpowiedniej komendy z `zamknij`.
+- `/incognito` maskuje nick i gildię w czacie aiSector i nad postacią.
+  Profil Minecraft i lista TAB nadal używają prawdziwego nicku.
+- Regeneracja jest oznaczona jako „W planach”.
+
+### Opcjonalna konfiguracja LogBlock
+
+LogBlock [build 236](https://www.iani.de/jenkins/job/LogBlock/236/artifact/target/LogBlock.jar) deklaruje
+obsługę API 26.3. Umieść `LogBlock.jar` w `plugins/` sektorów ze śledzonymi
+światami. Skonfiguruj dedykowany schemat i konto SQL dla każdego sektora
+i oddzielne schematy i konta dla kopii offline, ponieważ nazwy światów mogą
+się powtarzać między procesami. Przykładowe klucze w `plugins/LogBlock/config.yml`:
+
+```yaml
+loggedWorlds:
+  - world
+mysql:
+  protocol: mysql
+  host: 127.0.0.1
+  port: 3306
+  database: lastplay_offline_gameeast_logblock
+  user: lastplay_offline_east
+  password: "<lokalne hasło>"
+  useSSL: true
+  requireSSL: true
+```
+
+Podmień `world` na rzeczywistą nazwę świata. `/lb` to osobna komenda
+administracyjna LogBlock. Prawa odczytu gildii sprawdza `/ghistoria`; zwykłym
+graczom nie przyznawaj globalnych uprawnień LogBlock. Rollback nie jest
+częścią panelu gildii.
 
 FAWE 2.16.3 (zamiast WorldEdit) jest dodatkiem Paper na wszystkich sektorach.
 Uprawnienia cuboidów gildii egzekwuje aiSector na podstawie danych z MongoDB.

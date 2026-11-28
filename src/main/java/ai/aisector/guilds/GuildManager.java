@@ -748,6 +748,8 @@ public class GuildManager {
 
         Guild guild = new Guild(tag, name, owner);
         guild.setPersistenceGeneration(documentGeneration(doc));
+        guild.alliedGeneratorAbove50 = doc.getBoolean("alliedGeneratorAbove50", false);
+        guild.alliedGeneratorAtOrBelow50 = doc.getBoolean("alliedGeneratorAtOrBelow50", false);
 
         guild.getMembers().addAll(members);
         guild.getMods().addAll(mods);
@@ -773,6 +775,7 @@ public class GuildManager {
             for (String right : rank.getList("rights", String.class, List.of())) {
                 try { rights.add(GuildRank.Right.valueOf(right)); } catch (IllegalArgumentException ignored) {}
             }
+            GuildRank.migrateRights(rights, doc.getInteger("guildRightsVersion", 0));
             guild.customRanks().put(id, new GuildRank(id, rankName, rights));
         }
         Document assignments = doc.get("assignedRanks", new Document());
@@ -807,6 +810,9 @@ public class GuildManager {
             if (guild.getMembers().contains(id)) assignments.put(id.toString(), rank);
         });
         return new Document("tag", guild.getTag())
+                .append("guildRightsVersion", 2)
+                .append("alliedGeneratorAbove50", guild.alliedGeneratorAbove50)
+                .append("alliedGeneratorAtOrBelow50", guild.alliedGeneratorAtOrBelow50)
                 .append("territory", area == null ? null : new Document("world", area.world()).append("x", area.x()).append("z", area.z()))
                 .append("customRanks", guild.customRanks().values().stream().map(rank -> new Document("id", rank.id())
                         .append("name", rank.name()).append("rights", rank.rights().stream().map(Enum::name).sorted().toList())).toList())
@@ -849,6 +855,13 @@ public class GuildManager {
             Thread.currentThread().interrupt();
             persistenceExecutor.shutdownNow();
         }
+    }
+
+    public boolean allowsAt(UUID player, String world, int x, int z, GuildRank.Right right) {
+        return isReady() && getAllGuilds().stream()
+                .filter(guild -> guild.territory() != null && guild.territory().contains(world, x, z))
+                .allMatch(guild -> !permissionsRefreshing(guild.getTag()) && !isPersistencePending(guild.getTag())
+                        && guild.allows(player, right));
     }
 
     public CompletableFuture<Void> checkpoint() {

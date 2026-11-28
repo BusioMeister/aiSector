@@ -71,6 +71,12 @@ public class GlobalChatPlugin implements Listener, PluginMessageListener {
 
         // GLOBAL (per-odbiorca format na serwerach docelowych)
         String sectorName = plugin.getConfig().getString("this-sector-name", "Sektor");
+        User profile = plugin.getUserManager().getUser(player);
+        if (profile != null && profile.isIncognito()) {
+            sendToProxy("[MASKED]" + sectorName + "|" + (profile.hasGuild() ? profile.getGuildTag() : "")
+                    + "|" + chatIdentity(player, profile) + "|" + raw);
+            return;
+        }
         String payload = "[GLOBAL]" + sectorName + "|" + player.getName() + "|" + player.getUniqueId() + "|" + raw;
         sendToProxy(payload);
     }
@@ -84,7 +90,7 @@ public class GlobalChatPlugin implements Listener, PluginMessageListener {
 
         String tag = user.getGuildTag();
         ByteArrayDataOutput out = ByteStreams.newDataOutput();
-        out.writeUTF("[GCHAT]" + tag + "|" + sender.getName() + "|" + content);
+        out.writeUTF("[GCHAT]" + tag + "|" + chatIdentity(sender, user) + "|" + content);
         sender.sendPluginMessage(plugin, CHANNEL, out.toByteArray());
     }
 
@@ -96,9 +102,20 @@ public class GlobalChatPlugin implements Listener, PluginMessageListener {
         }
 
         String tag = user.getGuildTag();
+        var guilds = plugin.getGuildManager();
+        var guild = guilds.getGuild(tag);
+        if (guild == null || guilds.permissionsRefreshing(tag) || guilds.isPersistencePending(tag)
+                || !guild.allows(sender.getUniqueId(), ai.aisector.guilds.GuildRank.Right.ALLY_CHAT)) {
+            sender.sendMessage(Messages.text("guild-panel.permission-denied"));
+            return;
+        }
         ByteArrayDataOutput out = ByteStreams.newDataOutput();
-        out.writeUTF("[ALLYCHAT]" + tag + "|" + sender.getName() + "|" + content);
+        out.writeUTF("[ALLYCHAT]" + tag + "|" + chatIdentity(sender, user) + "|" + content);
         sender.sendPluginMessage(plugin, CHANNEL, out.toByteArray());
+    }
+
+    private static String chatIdentity(Player sender, User user) {
+        return user.isIncognito() ? sender.getName() + "~" + sender.getUniqueId() : sender.getName();
     }
 
     private void sendToProxy(String message) {
@@ -127,6 +144,15 @@ public class GlobalChatPlugin implements Listener, PluginMessageListener {
         }
         if (!GlobalChatPayloadValidation.validMessage(msg)) return;
 
+        if (msg.startsWith("[MASKED]")) {
+            String[] parts = msg.substring(8).split("\\|", 4);
+            if (parts.length == 4 && parts[0].matches("[A-Za-z0-9_-]{1,64}") && parts[1].matches("[A-Z0-9]{0,5}")) {
+                scheduleMainThread(() -> Bukkit.getOnlinePlayers().forEach(viewer ->
+                        viewer.sendMessage("§7[§b" + parts[0] + "§7] " + chatName(viewer, parts[1], parts[2])
+                                + "§7: §f" + parts[3])));
+            }
+            return;
+        }
         if (msg.startsWith("[GCHAT]")) {
             handleIncomingGuildChat(msg.substring(7));
             return;
@@ -265,22 +291,33 @@ public class GlobalChatPlugin implements Listener, PluginMessageListener {
                 return;
             }
             if (route == null) return;
-            String formatted = "§d[ALLY] §f[" + tag + "] §e" + senderName + "§7: §f" + content;
-            broadcastToGuild(route.guild(), formatted);
-            route.allies().forEach(ally -> broadcastToGuild(ally, formatted));
+            broadcastToGuild(route.guild(), "§d[ALLY]", tag, senderName, content);
+            route.allies().forEach(ally -> broadcastToGuild(ally, "§d[ALLY]", tag, senderName, content));
         }));
     }
 
     private void broadcastGuildChat(Guild guild, String tag, String senderName, String content) {
-        String formatted = "§6[G] §f[" + tag + "] §e" + senderName + "§7: §f" + content;
-        broadcastToGuild(guild, formatted);
+        broadcastToGuild(guild, "§6[G]", tag, senderName, content);
     }
 
-    private void broadcastToGuild(Guild guild, String message) {
+    private void broadcastToGuild(Guild guild, String prefix, String senderTag, String identity, String content) {
         for (UUID memberId : guild.getMembers()) {
             Player member = Bukkit.getPlayer(memberId);
-            if (member != null) member.sendMessage(message);
+            if (member != null) member.sendMessage(prefix + " " + chatName(member, senderTag, identity) + "§7: §f" + content);
         }
+    }
+
+    private String chatName(Player viewer, String tag, String identity) {
+        String[] p = identity.split("~", -1);
+        if (!p[0].matches("[A-Za-z0-9_]{1,16}") || p.length > 2) return "§7[???]";
+        if (p.length == 2) {
+            try {
+                UUID id = UUID.fromString(p[1]);
+                if (!ai.aisector.guilds.GuildIncognito.mayReveal(plugin, viewer, id, tag))
+                    return "§7[???] §f" + ai.aisector.guilds.GuildIncognito.alias(id);
+            } catch (IllegalArgumentException invalid) { return "§7[???]"; }
+        }
+        return (tag.isEmpty() ? "" : "§f[" + tag + "] ") + "§e" + p[0];
     }
 
     private void scheduleMainThread(Runnable task) {

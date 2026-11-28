@@ -130,11 +130,13 @@ public class PlayerDataListener implements Listener {
                 Location seed = locationFromJson(json.toString());
                 Sector sector = sectorManager.randomArrivalSector(seed);
                 if (sector == null) return;
-                landing = new RandomSurfaceLanding(plugin).prepare(seed, sector).get(1400, TimeUnit.MILLISECONDS);
+                landing = new RandomSurfaceLanding(plugin).prepare(seed, sector,
+                        candidate -> canLand(uuid, candidate, false)).get(1400, TimeUnit.MILLISECONDS);
             } else {
                 landing = locationFromJson(target);
             }
             if (!validArrival(landing)) return;
+            if (!json.has("seam") && !canLand(uuid, landing, json.has("personalHome"))) return;
             event.setSpawnLocation(landing);
             var prepared = new PreparedLanding(target, landing);
             preparedLandings.put(uuid, prepared);
@@ -282,20 +284,24 @@ public class PlayerDataListener implements Listener {
 
         // The async spawn hook already submitted this exact request to Paper. Movement or mouse
         // input between that packet and profile completion is not evidence of a missed arrival.
-        if (prepared != null && prepared.matches(state.finalTargetData()) && validArrival(prepared.location())) {
+        var target = state.finalTargetData() == null ? null : gson.fromJson(state.finalTargetData(), com.google.gson.JsonObject.class);
+        boolean seam = target != null && target.has("seam");
+        boolean personalHome = target != null && target.has("personalHome");
+        if (prepared != null && prepared.matches(state.finalTargetData()) && validArrival(prepared.location())
+                && (seam || canLand(playerUuid, prepared.location(), personalHome))) {
             finishJoinAt(player, state, restored, null, true, state.forcedSector() != null);
             return;
         }
         if (sectorManager.isLockedSpawnBackend()) {
             Location requested = state.finalTargetData() == null ? null : locationFromJson(state.finalTargetData());
-            Location spawn = validArrival(requested) ? requested : sectorManager.lockedSpawnLocation();
+            Location spawn = validArrival(requested) && canLand(playerUuid, requested, personalHome)
+                    ? requested : sectorManager.lockedSpawnLocation();
             if (requested == null && sectorManager.insideLockedSpawn(player.getLocation())) spawn = null;
             finishJoinAt(player, state, restored, spawn, state.finalTargetData() != null, state.forcedSector() != null);
             return;
         }
 
-        if (state.finalTargetData() != null) {
-            var target = gson.fromJson(state.finalTargetData(), com.google.gson.JsonObject.class);
+        if (target != null) {
             if (isSurfaceTarget(target)) {
                 target.addProperty("y", 0);
                 Location seed = locationFromJson(target.toString());
@@ -304,6 +310,11 @@ public class PlayerDataListener implements Listener {
             }
             Location finalTargetLocation = locationFromJson(state.finalTargetData());
             if (!validArrival(finalTargetLocation)) throw new IllegalArgumentException("Transfer target is outside this sector");
+            if (!seam && !canLand(playerUuid, finalTargetLocation, personalHome)) {
+                player.sendMessage(Messages.text("guild-panel.permission-denied"));
+                finishRandomArrival(player, state, restored, finalTargetLocation, true, personalHome);
+                return;
+            }
             finishJoinAt(player, state, restored, finalTargetLocation, true, false);
             return;
         }
@@ -327,11 +338,25 @@ public class PlayerDataListener implements Listener {
                 false, false);
     }
 
+    private boolean canLand(UUID player, Location location, boolean personalHome) {
+        var guilds = plugin.getGuildManager();
+        String world = location.getWorld().getName();
+        int x = location.getBlockX(), z = location.getBlockZ();
+        return guilds.allowsAt(player, world, x, z, ai.aisector.guilds.GuildRank.Right.TELEPORT)
+                && (!personalHome || guilds.allowsAt(player, world, x, z, ai.aisector.guilds.GuildRank.Right.HOME));
+    }
+
     private void finishRandomArrival(Player player, JoinNetworkState state, RestoredTransfer restored, Location seed,
                                      boolean consumedFinal) {
+        finishRandomArrival(player, state, restored, seed, consumedFinal, false);
+    }
+
+    private void finishRandomArrival(Player player, JoinNetworkState state, RestoredTransfer restored, Location seed,
+                                     boolean consumedFinal, boolean personalHome) {
         Sector sector = sectorManager.randomArrivalSector(seed);
         if (sector == null) throw new IllegalArgumentException("Random arrival is not in the local game sector");
-        new RandomSurfaceLanding(plugin).find(player, seed, sector, destination -> {
+        new RandomSurfaceLanding(plugin).find(player, seed, sector,
+                destination -> canLand(player.getUniqueId(), destination, personalHome), destination -> {
             if (destination != null) {
                 finishJoinAt(player, state, restored, destination, consumedFinal, false);
                 return;

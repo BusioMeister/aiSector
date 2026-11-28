@@ -27,6 +27,8 @@ public class Guild {
     private float homeYaw;
     private float homePitch;
     private GuildTerritory territory;
+    boolean alliedGeneratorAbove50;
+    boolean alliedGeneratorAtOrBelow50;
     private final java.util.Map<UUID, String> assignedRanks = new java.util.HashMap<>();
     private final java.util.Map<String, GuildRank> customRanks = new java.util.LinkedHashMap<>();
 
@@ -38,11 +40,16 @@ public class Guild {
     GuildRank rank(UUID member) {
         if (member == null || !members.contains(member)) return null;
         if (member.equals(owner)) return GuildRank.LEADER;
-        if (member.equals(deputy)) return GuildRank.DEPUTY;
-        return customRanks.getOrDefault(assignedRanks.get(member), mods.contains(member) ? GuildRank.MASTER : GuildRank.RECRUIT);
+        if (member.equals(deputy)) return configuredRank(GuildRank.DEPUTY);
+        return customRanks.getOrDefault(assignedRanks.get(member),
+                configuredRank(mods.contains(member) ? GuildRank.MASTER : GuildRank.RECRUIT));
     }
 
-    boolean allows(UUID member, GuildRank.Right right) {
+    GuildRank configuredRank(GuildRank defaultRank) {
+        return customRanks.getOrDefault(defaultRank.id(), defaultRank);
+    }
+
+    public boolean allows(UUID member, GuildRank.Right right) {
         GuildRank rank = rank(member);
         return rank != null && rank.rights().contains(right);
     }
@@ -55,9 +62,12 @@ public class Guild {
 
     void assignRank(UUID member, GuildRank rank) {
         clearRank(member);
-        if (rank == GuildRank.DEPUTY) deputy = member;
-        else if (rank == GuildRank.MASTER) mods.add(member);
-        else if (rank != GuildRank.RECRUIT) assignedRanks.put(member, rank.id());
+        switch (rank.id()) {
+            case "deputy" -> deputy = member;
+            case "master" -> mods.add(member);
+            case "recruit" -> { }
+            default -> assignedRanks.put(member, rank.id());
+        }
     }
     // Identity belongs to this snapshot, not to whichever guild later occupies the same tag.
     private String persistenceGeneration;

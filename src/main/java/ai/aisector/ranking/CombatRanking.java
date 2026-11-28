@@ -4,6 +4,7 @@ import ai.aisector.utils.Messages;
 
 import ai.aisector.SectorPlugin;
 import ai.aisector.guilds.Guild;
+import ai.aisector.guilds.GuildIncognito;
 import ai.aisector.tab.NetworkRanking;
 import ai.aisector.user.User;
 import ai.aisector.utils.BukkitTaskScheduler;
@@ -48,8 +49,10 @@ public final class CombatRanking {
         Guild killerGuild = guild(killer, attacker);
         Guild victimGuild = guild(victim, dead);
         if (sameGuild(killerGuild, victimGuild)) {
+            boolean reveal = canSeeIdentity(killer, victim, displayTag(victimGuild), dead);
             plugin.getCombatTitle().show(killer, Messages.text("combat-ranking.you-killed"),
-                    displayTag(victimGuild), victim.getName(), "", NamedTextColor.GREEN, true, true);
+                    reveal ? displayTag(victimGuild) : "???", reveal ? victim.getName() : GuildIncognito.alias(victim.getUniqueId()),
+                    "", NamedTextColor.GREEN, true, true);
             return CompletableFuture.completedFuture(null);
         }
         boolean ranked = dead != null && attacker != null
@@ -76,6 +79,7 @@ public final class CombatRanking {
         Standing afterKiller = new Standing(killer, attacker);
         Standing afterVictim = new Standing(victim, dead);
         String victimTag = displayTag(victimGuild);
+        boolean reveal = canSeeIdentity(killer, victim, victimTag, dead);
         CompletableFuture.allOf(victimSaved, killerSaved).whenComplete((unused, error) -> {
             if (error != null) {
                 BukkitTaskScheduler.execute(plugin, () -> {
@@ -92,7 +96,8 @@ public final class CombatRanking {
             positions(previousKiller, previousVictim, afterKiller, afterVictim)
                     .whenComplete((position, lookupError) -> BukkitTaskScheduler.execute(plugin, () -> {
                         if (active(killer) && !users.isTransferPending(killer)) {
-                            animate(killer, victimTag, afterVictim.name(), gain,
+                             animate(killer, reveal ? victimTag : "???",
+                                     reveal ? afterVictim.name() : GuildIncognito.alias(afterVictim.id()), gain,
                                     lookupError == null ? position : null);
                         }
                     }));
@@ -139,24 +144,32 @@ public final class CombatRanking {
             dropped = Math.max(0, movement.after() - movement.before());
         }
         Guild killerGuild = guild(killer, attacker);
-        return new DeathNotice(displayTag(killerGuild), killer.getName(), loss, dropped, sameGuild(killerGuild, guild(victim, dead)));
+        String tag = displayTag(killerGuild);
+        boolean reveal = canSeeIdentity(victim, killer, tag, attacker);
+        return new DeathNotice(reveal ? tag : "???",
+                reveal ? killer.getName() : GuildIncognito.alias(killer.getUniqueId()), loss, dropped,
+                sameGuild(killerGuild, guild(victim, dead)));
+    }
+
+    private boolean canSeeIdentity(Player viewer, Player subject, String tag, User profile) {
+        return profile == null || !profile.isIncognito() || GuildIncognito.mayReveal(plugin, viewer, subject.getUniqueId(), tag);
     }
 
     public String announcementPayload(Player killer, Player victim) {
         var users = plugin.getUserManager();
-        return "[KILL]" + displayTag(guild(killer, users.getUser(killer))) + "|" + killer.getName() + "|"
-                + displayTag(guild(victim, users.getUser(victim))) + "|" + victim.getName();
+        return "[KILL]" + displayTag(guild(killer, users.getUser(killer))) + "|" + GuildIncognito.chatIdentity(plugin, killer) + "|"
+                + displayTag(guild(victim, users.getUser(victim))) + "|" + GuildIncognito.chatIdentity(plugin, victim);
     }
 
     public static void broadcastAnnouncement(SectorPlugin plugin, String payload) {
         String[] parts = payload.split("\\|", -1);
         if (parts.length != 4 || !parts[0].matches("[\\p{L}\\p{N}_-]{0,32}")
                 || !parts[2].matches("[\\p{L}\\p{N}_-]{0,32}")
-                || !parts[1].matches("[A-Za-z0-9_]{1,16}") || !parts[3].matches("[A-Za-z0-9_]{1,16}")) return;
+                || !parts[1].matches(GuildIncognito.CHAT_IDENTITY) || !parts[3].matches(GuildIncognito.CHAT_IDENTITY)) return;
         for (Player viewer : Bukkit.getOnlinePlayers()) {
             String ownTag = memberTag(plugin, viewer);
             viewer.sendMessage(Messages.text("combat-ranking.global-kill",
-                    display(parts[0], parts[1], ownTag), display(parts[2], parts[3], ownTag)));
+                    display(plugin, viewer, parts[0], parts[1], ownTag), display(plugin, viewer, parts[2], parts[3], ownTag)));
         }
     }
 
@@ -172,7 +185,16 @@ public final class CombatRanking {
         return guild != null && guild.roleOf(player.getUniqueId()) != null ? displayTag(guild) : "";
     }
 
-    static String display(String tag, String nick, String ownTag) {
+    static String display(SectorPlugin plugin, Player viewer, String tag, String nick, String ownTag) {
+        int separator = nick.indexOf('~');
+        if (separator >= 0) {
+            try {
+                UUID subject = UUID.fromString(nick.substring(separator + 1));
+                if (!GuildIncognito.mayReveal(plugin, viewer, subject, tag))
+                    return "§7[???] §f" + GuildIncognito.alias(subject);
+                nick = nick.substring(0, separator);
+            } catch (IllegalArgumentException invalid) { return "§7[???]"; }
+        }
         if (tag.isBlank()) return "§c" + nick;
         return (tag.equalsIgnoreCase(ownTag) ? "§a[" + tag + "] " : "§6[" + tag + "] §c") + nick;
     }

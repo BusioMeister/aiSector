@@ -94,6 +94,8 @@ public class SectorPlugin extends JavaPlugin {
     private CombatLogoutListener combatLogout;
     private ShutdownCheckpoint shutdownCheckpoint;
     private PlayerDeathListener deathListener;
+    private ai.aisector.guilds.GuildTools guildTools;
+    private ai.aisector.guilds.GuildIncognito guildIncognito;
 
     public boolean isShutdownDraining() { return shutdownCheckpoint != null && shutdownCheckpoint.draining(); }
     public boolean isShutdownCheckpointConfirmed() { return shutdownCheckpoint != null && shutdownCheckpoint.confirmed(); }
@@ -266,7 +268,13 @@ public class SectorPlugin extends JavaPlugin {
         }
         // Rejestracja listenerów eventów Bukkit
         getServer().getPluginManager().registerEvents(new CobbleXListener(this, cobbleXManager), this);
-        getServer().getPluginManager().registerEvents(new ai.aisector.guilds.GuildRegionListener(this), this);
+        var guildProtection = new ai.aisector.guilds.GuildRegionListener(this);
+        getServer().getPluginManager().registerEvents(guildProtection, this);
+        guildTools = new ai.aisector.guilds.GuildTools(this, guildProtection);
+        getServer().getPluginManager().registerEvents(guildTools, this);
+        for (String name : List.of("ppa", "ghistoria", "guildtool")) getCommand(name).setExecutor(guildTools);
+        guildIncognito = new ai.aisector.guilds.GuildIncognito(this);
+        guildIncognito.start();
         getServer().getPluginManager().registerEvents(new UserDataListener(this), this);
         getServer().getPluginManager().registerEvents(new PlayerDataListener(this), this);
         getServer().getPluginManager().registerEvents(new PlayerListener(this), this);
@@ -343,6 +351,9 @@ public class SectorPlugin extends JavaPlugin {
         shutdownCheckpoint = new ShutdownCheckpoint(this);
         getServer().getPluginManager().registerEvents(shutdownCheckpoint, this);
         redisManager.subscribe(shutdownCheckpoint, ShutdownCheckpoint.CHANNEL);
+        redisManager.subscribe(new JedisPubSub() {
+            @Override public void onMessage(String channel, String message) { guildTools.receiveWaypoint(message); }
+        }, ai.aisector.guilds.GuildTools.WAYPOINT_CHANNEL);
 
         redisManager.subscribe(new CommandResponseListener(this, sectorManager, worldBorderManager),
                 RedisChannels.PACKET,
@@ -477,6 +488,8 @@ public class SectorPlugin extends JavaPlugin {
         pendingSchematicPastes.forEach(future -> future.completeExceptionally(schematicShutdown));
         shutdownStep("schematic loader", schematicLoader::shutdownNow);
         shutdownStep("teleport warmups", ai.aisector.task.TeleportWarmupRegistry::clearAll);
+        if (guildIncognito != null) shutdownStep("incognito labels", guildIncognito::close);
+        if (guildTools != null) shutdownStep("guild waypoints", guildTools::close);
         if (sectorManager != null) shutdownStep("seam chunk tickets", sectorManager::stopWarmingGameSeam);
 
         if (this.publisherTask != null && !this.publisherTask.isCancelled()) {

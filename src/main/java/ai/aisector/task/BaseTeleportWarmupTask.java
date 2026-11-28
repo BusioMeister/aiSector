@@ -17,6 +17,7 @@ import org.bukkit.scheduler.BukkitRunnable;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 
 public class BaseTeleportWarmupTask extends BukkitRunnable {
 
@@ -40,12 +41,20 @@ public class BaseTeleportWarmupTask extends BukkitRunnable {
     private final int redisTtlSeconds;
 
     private final BossBar bossBar;
+    private final boolean personalHome;
 
     public BaseTeleportWarmupTask(Player player, Location targetLocation, String targetWorldName,
                                   String targetSector, int warmupSeconds, String successMessage, String redisKey,
                                   int redisTtlSeconds, SectorPlugin plugin) {
+        this(player, targetLocation, targetWorldName, targetSector, warmupSeconds, successMessage, redisKey,
+                redisTtlSeconds, plugin, false);
+    }
 
+    BaseTeleportWarmupTask(Player player, Location targetLocation, String targetWorldName,
+                           String targetSector, int warmupSeconds, String successMessage, String redisKey,
+                           int redisTtlSeconds, SectorPlugin plugin, boolean personalHome) {
         this.player = player;
+        this.personalHome = personalHome;
         this.startLocation = player.getLocation();
 
         this.targetSector = targetSector;
@@ -75,6 +84,10 @@ public class BaseTeleportWarmupTask extends BukkitRunnable {
 
     public void start(boolean skipCountdown) {
         if (!isCurrentSession()) return;
+        if (!allowedDestination()) {
+            player.sendMessage(Messages.text("guild-panel.permission-denied"));
+            return;
+        }
         if (plugin.isCombatTagged(player)) {
             player.sendMessage(Messages.text("combat.command-blocked"));
             return;
@@ -148,6 +161,12 @@ public class BaseTeleportWarmupTask extends BukkitRunnable {
         }
         bossBar.removeAll();
 
+        if (!allowedDestination()) {
+            player.sendMessage(Messages.text("guild-panel.permission-denied"));
+            TeleportWarmupRegistry.completePendingOperation(player, operationToken);
+            return;
+        }
+
         if (targetSector == null || targetSector.isBlank()) {
             player.sendMessage(Messages.text("base-teleport-warmup-task.nie-udalo-sie-ustalic-sektora-docelowego"));
             TeleportWarmupRegistry.completePendingOperation(player, operationToken);
@@ -193,8 +212,9 @@ public class BaseTeleportWarmupTask extends BukkitRunnable {
                 throw new IllegalArgumentException("Missing target world name");
             }
             String snapshot = userManager.serializePlayerDataForTransfer(player, player.getLocation());
-            sectorManager.transferAfterTeleportWarmup(player, targetSector, snapshot,
-                    redisKey, locationToJson(targetLocation, targetWorldName), redisTtlSeconds)
+            var target = locationData(targetLocation, targetWorldName);
+            if (personalHome) target.put("personalHome", true);
+            sectorManager.transferAfterTeleportWarmup(player, targetSector, snapshot, redisKey, GSON.toJson(target), redisTtlSeconds)
                     .whenComplete((ignored, error) ->
                             TeleportWarmupRegistry.completePendingOperation(player, operationToken));
         } catch (RuntimeException exception) {
@@ -205,12 +225,25 @@ public class BaseTeleportWarmupTask extends BukkitRunnable {
         }
     }
 
-    public static String locationToJson(Location loc) {
-        if (loc == null || loc.getWorld() == null) throw new IllegalArgumentException("Location world is missing");
-        return locationToJson(loc, loc.getWorld().getName());
+    private boolean allowedDestination() {
+        if (targetWorldName == null) return true; // The existing invalid-target handling reports this separately.
+        var guilds = plugin.getGuildManager();
+        UUID id = player.getUniqueId();
+        int x = targetLocation.getBlockX(), z = targetLocation.getBlockZ();
+        if (!guilds.allowsAt(id, targetWorldName, x, z, ai.aisector.guilds.GuildRank.Right.TELEPORT)) return false;
+        if (!personalHome) return true;
+        Location source = player.getLocation();
+        var home = ai.aisector.guilds.GuildRank.Right.HOME;
+        return guilds.allowsAt(id, source.getWorld().getName(), source.getBlockX(), source.getBlockZ(), home)
+                && guilds.allowsAt(id, targetWorldName, x, z, home);
     }
 
-    private static String locationToJson(Location loc, String worldName) {
+    public static String locationToJson(Location loc) {
+        if (loc == null || loc.getWorld() == null) throw new IllegalArgumentException("Location world is missing");
+        return GSON.toJson(locationData(loc, loc.getWorld().getName()));
+    }
+
+    private static Map<String, Object> locationData(Location loc, String worldName) {
         Map<String, Object> data = new HashMap<>();
         data.put("world", worldName);
         data.put("x", loc.getX());
@@ -218,7 +251,7 @@ public class BaseTeleportWarmupTask extends BukkitRunnable {
         data.put("z", loc.getZ());
         data.put("yaw", loc.getYaw());
         data.put("pitch", loc.getPitch());
-        return GSON.toJson(data);
+        return data;
     }
 
     private boolean isCurrentSession() {

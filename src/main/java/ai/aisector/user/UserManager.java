@@ -192,6 +192,7 @@ public class UserManager {
             user.setFlying(userDoc.getBoolean("flying", false));
             user.setVanished(userDoc.getBoolean("vanished", false));
             user.setCombatBypass(userDoc.getBoolean("combatBypass", false));
+            user.setIncognito(userDoc.getBoolean("incognito", false));
 // ====== GILDIA ======
             user.setGuildTag(userDoc.getString("guildTag"));
             user.setGuildRole(userDoc.getString("guildRole"));
@@ -534,6 +535,7 @@ public class UserManager {
                         .append("godMode", user.isGodMode())
                         .append("flying", user.isFlying())
                         .append("vanished", user.isVanished())
+                        .append("incognito", user.isIncognito())
                         .append("walkSpeed", user.getWalkSpeed())
                         .append("flySpeed", user.getFlySpeed())
                         .append("dropSettings", dropSettingsDoc)

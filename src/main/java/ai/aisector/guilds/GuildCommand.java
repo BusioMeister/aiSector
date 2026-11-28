@@ -37,6 +37,7 @@ public class GuildCommand implements CommandExecutor {
     private final GuildManager guildManager;
     private final UserManager userManager;
     private final GuildPanel panel;
+    private final GuildStorage storage;
     private final Set<UUID> pendingGuildSyncs = ConcurrentHashMap.newKeySet();
     private final Set<UUID> pendingGuildCreations = ConcurrentHashMap.newKeySet();
     private static final String GLOBAL_CHANNEL = "global:chat";
@@ -46,7 +47,9 @@ public class GuildCommand implements CommandExecutor {
         this.guildManager = plugin.getGuildManager();
         this.userManager = plugin.getUserManager();
         this.panel = new GuildPanel(plugin);
+        this.storage = new GuildStorage(plugin);
         Bukkit.getPluginManager().registerEvents(panel, plugin);
+        Bukkit.getPluginManager().registerEvents(storage, plugin);
     }
     private void sendGlobal(String message) {
         ByteArrayDataOutput out = ByteStreams.newDataOutput();
@@ -244,6 +247,9 @@ public class GuildCommand implements CommandExecutor {
         }
 
         switch (sub) {
+            case "magazyn", "zbiorka", "zbiórka":
+                storage.configure(player, !sub.equals("magazyn"), args);
+                break;
             case "panel":
                 panel.open(player, user);
                 break;
@@ -347,8 +353,8 @@ public class GuildCommand implements CommandExecutor {
         p.sendMessage(Messages.text("guild-command.g-pvpsojusz-wlacz-wylacz-pvp-z-sojuszami", ChatColor.GRAY, ChatColor.DARK_GRAY));
         p.sendMessage(Messages.text("guild-command.g-alert-wysyla-jednorazowy-alert-na-ekran", ChatColor.GRAY, ChatColor.DARK_GRAY));
         p.sendMessage(Messages.text("guild-command.g-alertchat-ustawia-powitanie-dla-gildii", ChatColor.GRAY, ChatColor.DARK_GRAY));
-
-
+        p.sendMessage(Messages.text("guild-panel.storage-usage", "magazyn"));
+        p.sendMessage(Messages.text("guild-panel.storage-usage", "zbiorka"));
     }
     // /g alertchat TREŚĆ | off
     private void handleGuildWelcome(Player p, User user, String[] args) {
@@ -476,7 +482,7 @@ public class GuildCommand implements CommandExecutor {
             p.sendMessage(Messages.text("guild-command.nie-masz-gildii", ChatColor.RED));
             return;
         }
-        if (!hasRight(p, user, GuildRank.Right.PVP)) {
+        if (!hasRight(p, user, GuildRank.Right.PVP_ALLIES)) {
             p.sendMessage(Messages.text("guild-command.tylko-lider-lub-mistrz-moze-zmieniac-ustawienia", ChatColor.RED));
             return;
         }

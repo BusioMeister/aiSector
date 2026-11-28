@@ -3,6 +3,11 @@ package ai.aisector.guilds;
 record GuildTerritory(String world, int x, int z) {
     static final int RADIUS = 30;
 
+    int percent(int x, int z) {
+        long distance = Math.max(Math.abs((long) x - this.x), Math.abs((long) z - this.z));
+        return (int) ((100 * distance + RADIUS - 1) / RADIUS);
+    }
+
     boolean contains(String world, int x, int z) {
         return this.world.equalsIgnoreCase(world)
                 && Math.abs((long) x - this.x) <= RADIUS && Math.abs((long) z - this.z) <= RADIUS;

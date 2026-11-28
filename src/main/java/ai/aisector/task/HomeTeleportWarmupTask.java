@@ -31,7 +31,7 @@ public class HomeTeleportWarmupTask {
                 ai.aisector.utils.Messages.text("teleport.home-arrived", homeSlot),
                 "player:final_teleport_target:" + player.getUniqueId(),
                 60,
-                plugin
+                plugin, true
         );
     }
 

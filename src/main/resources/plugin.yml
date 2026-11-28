@@ -2,9 +2,19 @@ name: aiSECTOR
 version: 2.0.0
 main: ai.aisector.SectorPlugin
 api-version: '26.1'
-softdepend: [LuckPerms, FastAsyncWorldEdit, WorldEdit]
+softdepend: [LuckPerms, FastAsyncWorldEdit, WorldEdit, LogBlock]
 description: Plugin obsługujący sektory w Minecraft z wykorzystaniem Redis.
 commands:
+  incognito:
+    description: Przełącza pseudonim na czacie i nad postacią.
+  ppa:
+    description: Wysyła członkom gildii punkt pomocy.
+  ghistoria:
+    description: Pokazuje historię wskazanego bloku w gildii.
+  guildtool:
+    description: Daje przedmiot narzędzia terenu gildii.
+    usage: /guildtool <fosa|boy|sand>
+    permission: aisector.guild.tools
   pastetest:
     usage: /pastetest <nazwa>
     permission: aisector.command.pastetest
@@ -150,6 +160,8 @@ commands:
     permission: aisector.command.home
 
 permissions:
+  aisector.guild.tools:
+    default: op
   aisector.command.spawn.instant:
     description: Skips the /spawn countdown without bypassing combat restrictions.
     default: op

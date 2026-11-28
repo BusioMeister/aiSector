@@ -1,6 +1,7 @@
 package ai.aisector.ranking;
 
 import ai.aisector.SectorPlugin;
+import ai.aisector.guilds.GuildIncognito;
 import ai.aisector.utils.BukkitTaskScheduler;
 import ai.aisector.utils.Messages;
 import org.bukkit.Bukkit;
@@ -10,7 +11,7 @@ import org.bukkit.event.entity.PlayerDeathEvent;
 public final class DeathAnnouncements {
     public static final String CHANNEL = "aisector:death:announcement";
     private static final String TAG = "[\\p{L}\\p{N}_-]{0,32}";
-    private static final String NICK = "[A-Za-z0-9_]{1,16}";
+    private static final String NICK = GuildIncognito.CHAT_IDENTITY;
 
     private DeathAnnouncements() {}
 
@@ -31,9 +32,9 @@ public final class DeathAnnouncements {
         if (playerKill && (reason == Reason.OTHER || reason == Reason.FALL && creditedCombatFall)) {
             message = ranking.announcementPayload(killer, victim);
         } else {
-            message = reason.name() + "|" + CombatRanking.memberTag(plugin, victim) + "|" + victim.getName()
+            message = reason.name() + "|" + CombatRanking.memberTag(plugin, victim) + "|" + GuildIncognito.chatIdentity(plugin, victim)
                     + "|" + (playerKill ? CombatRanking.memberTag(plugin, killer) : "")
-                    + "|" + (playerKill ? killer.getName() : "");
+                    + "|" + (playerKill ? GuildIncognito.chatIdentity(plugin, killer) : "");
         }
         plugin.getRedisManager().publishAsync(CHANNEL, message).whenComplete((subscribers, error) -> {
             // On a Redis error the publish may already have reached subscribers. Avoid
@@ -64,7 +65,7 @@ public final class DeathAnnouncements {
     }
 
     public static void broadcast(SectorPlugin plugin, String message) {
-        if (message == null || message.length() > 144) return;
+        if (message == null || message.length() > 224) return;
         if (message.startsWith("[KILL]")) {
             CombatRanking.broadcastAnnouncement(plugin, message.substring(6));
             return;
@@ -78,9 +79,9 @@ public final class DeathAnnouncements {
 
         for (Player viewer : Bukkit.getOnlinePlayers()) {
             String ownTag = CombatRanking.memberTag(plugin, viewer);
-            String victim = CombatRanking.display(fields[1], fields[2], ownTag);
+            String victim = CombatRanking.display(plugin, viewer, fields[1], fields[2], ownTag);
             String assisted = fields[4].isEmpty() ? "" : Messages.text("death-announcement.credited",
-                    CombatRanking.display(fields[3], fields[4], ownTag));
+                    CombatRanking.display(plugin, viewer, fields[3], fields[4], ownTag));
             viewer.sendMessage(Messages.text(reason.key, victim, assisted));
         }
     }

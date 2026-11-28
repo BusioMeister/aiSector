@@ -150,6 +150,10 @@ public class GuildTagManager {
 
             Player target = Bukkit.getPlayer(UUID.fromString(targetUuid));
             if (target == null) continue;
+            var profile = userManager.getUser(target);
+            if (profile != null && profile.isIncognito()
+                    && !GuildIncognito.mayReveal(plugin, viewer, target.getUniqueId(), profile.hasGuild() ? profile.getGuildTag() : ""))
+                continue;
 
             String teamName = "g_" + tag;
             Team team = sb.getTeam(teamName);
