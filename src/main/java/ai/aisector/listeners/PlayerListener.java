@@ -123,7 +123,7 @@ public class PlayerListener implements Listener {
             event.setCancelled(true);
             return;
         }
-        if (userManager.isArriving(player)) {
+        if (plugin.isShutdownDraining() || userManager.isArriving(player)) {
             event.setCancelled(true);
             return;
         }

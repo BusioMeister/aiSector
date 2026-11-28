@@ -66,4 +66,8 @@ public final class TeleportWarmupRegistry {
         Object operation = ACTIVE.get(id);
         if (operation instanceof BukkitRunnable task && ACTIVE.remove(id, operation)) task.cancel();
     }
+
+    public static boolean isExecuting(Player player) {
+        return ACTIVE.get(player.getUniqueId()) instanceof PendingOperation;
+    }
 }

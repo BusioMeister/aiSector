@@ -83,7 +83,7 @@ public class BaseTeleportWarmupTask extends BukkitRunnable {
     }
 
     public void start(boolean skipCountdown) {
-        if (!isCurrentSession()) return;
+        if (!isCurrentSession() || plugin.isShutdownDraining()) return;
         if (!allowedDestination()) {
             player.sendMessage(Messages.text("guild-panel.permission-denied"));
             return;
@@ -116,7 +116,7 @@ public class BaseTeleportWarmupTask extends BukkitRunnable {
 
     @Override
     public void run() {
-        if (!isCurrentSession()) {
+        if (!isCurrentSession() || plugin.isShutdownDraining()) {
             cancel();
             return;
         }

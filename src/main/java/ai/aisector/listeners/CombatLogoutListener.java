@@ -47,6 +47,7 @@ public final class CombatLogoutListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onDamage(EntityDamageByEntityEvent event) {
+        if (plugin.isShutdownDraining()) return;
         if (!(event.getEntity() instanceof Player victim) || event.getFinalDamage() <= 0) return;
         if (!(event.getDamageSource().getCausingEntity() instanceof Player attacker) || attacker.equals(victim)) return;
         long expiry = System.nanoTime() + TimeUnit.SECONDS.toNanos(SECONDS);
@@ -66,6 +67,18 @@ public final class CombatLogoutListener implements Listener {
     public boolean active(Player player) {
         Tag tag = tags.get(player.getUniqueId());
         return tag != null && tag.player() == player && tag.expiresAt() - System.nanoTime() > 0 && !hasBypass(player);
+    }
+
+    public void suspendForShutdown() {
+        for (Tag tag : tags.values()) {
+            Player player = tag.player();
+            if (player.isOnline()) {
+                syncProxy(player, 0);
+                player.sendActionBar(Component.empty());
+            }
+        }
+        tags.clear();
+        lastIncomingHits.clear();
     }
 
     public boolean isLogoutDeath(Player player) {
@@ -127,7 +140,7 @@ public final class CombatLogoutListener implements Listener {
         lastIncomingHits.remove(player.getUniqueId());
         Tag tag = tags.remove(player.getUniqueId());
         if (tag == null || tag.player() != player || tag.expiresAt() - System.nanoTime() <= 0
-                || Bukkit.isStopping() || plugin.isShutdownCheckpointConfirmed() || player.isDead() || hasBypass(player)) return;
+                || Bukkit.isStopping() || plugin.isShutdownDraining() || player.isDead() || hasBypass(player)) return;
         Player opponent = Bukkit.getPlayer(tag.opponent());
         if (opponent != null && opponent.isOnline()) player.setKiller(opponent);
         logoutDeaths.add(player.getUniqueId());

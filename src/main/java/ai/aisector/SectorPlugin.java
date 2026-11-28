@@ -98,7 +98,9 @@ public class SectorPlugin extends JavaPlugin {
     private ai.aisector.guilds.GuildIncognito guildIncognito;
 
     public boolean isShutdownDraining() { return shutdownCheckpoint != null && shutdownCheckpoint.draining(); }
-    public boolean isShutdownCheckpointConfirmed() { return shutdownCheckpoint != null && shutdownCheckpoint.confirmed(); }
+    public void suspendCombatForShutdown() {
+        if (combatLogout != null) combatLogout.suspendForShutdown();
+    }
     public GeneratorManager getGeneratorManager() { return generatorManager; }
     public CompletableFuture<Void> pendingDeathBackups() {
         return deathListener == null ? CompletableFuture.completedFuture(null) : deathListener.checkpoint();

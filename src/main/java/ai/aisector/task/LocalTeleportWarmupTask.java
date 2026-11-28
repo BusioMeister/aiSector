@@ -41,6 +41,7 @@ public class LocalTeleportWarmupTask extends BukkitRunnable {
     }
 
     public void start() {
+        if (!isCurrentSession() || plugin.isShutdownDraining()) return;
         if (plugin.isCombatTagged(player)) {
             player.sendMessage(Messages.text("combat.command-blocked"));
             return;
@@ -65,7 +66,7 @@ public class LocalTeleportWarmupTask extends BukkitRunnable {
 
     @Override
     public void run() {
-        if (!isCurrentSession()) {
+        if (!isCurrentSession() || plugin.isShutdownDraining()) {
             this.cancel();
             return;
         }

@@ -100,6 +100,10 @@ Rankingi odświeżają się w tle co około 30 sekund.
 
 Plik `STOP` w katalogu uruchomionej sieci uruchamia globalne odliczanie
 na czacie i czerwony tytuł z milisekundami, a potem zapis na trzech sektorach.
+Od początku odliczania sektory zamykają GUI i blokują komendy, teleportacje,
+przenoszenie przedmiotów przez lejki oraz karę za wylogowanie z walki.
+Gracze mogą się poruszać w obrębie swojego sektora.
+Zapis czeka na zakończenie transferów, które już trwały.
 Dopiero po potwierdzeniach Velocity rozłącza
 graczy z informacją o zapisaniu danych, a launcher zatrzymuje procesy.
 Brak potwierdzenia anuluje planowane wyłączenie. Nie zastępuj tej procedury

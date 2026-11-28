@@ -150,6 +150,7 @@ public class GeneratorManager {
         BukkitRunnable regeneration = new BukkitRunnable() {
             @Override
             public void run() {
+                if (plugin.isShutdownDraining()) return;
                 if (generators.get(loc) != type) {
                     finish();
                     return;
