@@ -3,8 +3,6 @@ package ai.aisector.commands;
 import ai.aisector.utils.Messages;
 
 import ai.aisector.SectorPlugin;
-import ai.aisector.database.RedisManager;
-import ai.aisector.shared.RedisChannels;
 import ai.aisector.sectors.SectorManager;
 import ai.aisector.utils.BukkitTaskScheduler;
 import org.bson.Document;
@@ -18,13 +16,11 @@ import org.bukkit.entity.Player;
 public class SetSpawnSectorCommand implements CommandExecutor {
 
     private final SectorManager sectorManager;
-    private final RedisManager redisManager;
     private final SectorPlugin plugin;
 
     public SetSpawnSectorCommand(SectorPlugin plugin) {
         this.plugin = plugin;
         this.sectorManager = plugin.getSectorManager();
-        this.redisManager = plugin.getRedisManager();
     }
 
     @Override
@@ -56,13 +52,20 @@ public class SetSpawnSectorCommand implements CommandExecutor {
                 .append("pitch", spawnLocation.getPitch());
         java.util.UUID playerId = player.getUniqueId();
 
-        redisManager.setAsync(RedisChannels.GLOBAL_SPAWN, spawnData.toJson())
-                .whenComplete((result, error) -> {
+        plugin.getGlobalSpawn().write(spawnData.toJson())
+                 .whenComplete((result, error) -> {
+                     if (error == null && plugin.usesNettyForSectorData()) {
+                         plugin.querySector(ai.aisector.shared.net.SectorQuery.Kind.GLOBAL_SPAWN_CHANGED, "changed")
+                                 .exceptionally(noticeError -> {
+                                     plugin.getLogger().warning("Could not announce new global spawn: " + noticeError.getMessage());
+                                     return null;
+                                 });
+                     }
                     BukkitTaskScheduler.execute(plugin, () -> {
                         if (!player.isOnline() || !player.getUniqueId().equals(playerId)
                                 || Bukkit.getPlayer(playerId) != player) return;
                         if (error != null) {
-                            player.sendMessage(Messages.text("set-spawn-sector-command.wystapil-blad-podczas-zapisu-spawnu-do-redis"));
+                            player.sendMessage(Messages.text("set-spawn-sector-command.wystapil-blad-podczas-zapisu-spawnu"));
                         } else {
                             player.sendMessage(Messages.text("set-spawn-sector-command.pomyslnie-ustawiono-globalny-spawn-serwera-w-sektorze", sectorName));
                         }

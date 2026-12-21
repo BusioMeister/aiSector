@@ -3,6 +3,9 @@ package ai.aisector.sectors;
 import ai.aisector.SectorPlugin;
 import ai.aisector.database.RedisManager;
 import ai.aisector.shared.RedisChannels;
+import ai.aisector.shared.database.SectorTransfers;
+import ai.aisector.shared.net.SectorQuery;
+import ai.aisector.shared.net.SectorTransferRequest;
 import ai.aisector.utils.BukkitTaskScheduler;
 import org.bukkit.Bukkit;
 
@@ -26,13 +29,21 @@ public class SectorManager {
             + "for i = count + 2, count + 5, 2 do "
             + "if redis.call('exists', KEYS[i]) ~= 0 and redis.call('exists', KEYS[i + 1]) ~= 0 "
             + "then return -1 end; end; "
-            + "for i = 1, count do redis.call('setex', KEYS[i], ttl, ARGV[i + 2]); end; "
-            + "redis.call('setex', KEYS[count + 1], ttl, ARGV[count + 5]); "
+             + "for i = 1, count do redis.call('setex', KEYS[i], ttl, ARGV[i + 2]); end; "
+             + "redis.call('setex', KEYS[count + 1], ttl, ARGV[count + 5]); "
+             + "if ARGV[count + 6] == 'netty' then return 1; end; "
             + "local subscribers = redis.call('publish', ARGV[count + 3], ARGV[count + 4]); "
             + "if subscribers == 0 then redis.call('del', KEYS[count + 1]); "
             + "for i = 1, count do "
             + "if redis.call('get', KEYS[i]) == ARGV[i + 2] then redis.call('del', KEYS[i]); end; "
-            + "end; end; return subscribers";
+             + "end; end; return subscribers";
+    private static final String CANCEL_PENDING_NETTY_TRANSFER =
+            "local raw = redis.call('get', KEYS[1]); if not raw then return 0 end; "
+            + "local t = cjson.decode(raw); "
+            + "if t.id ~= ARGV[1] or t.state ~= 'pending' or t.transport ~= 'netty' then return 0 end; "
+            + "for key, value in pairs(t.entries) do "
+            + "if redis.call('get', key) == value then redis.call('del', key); end; end; "
+            + "return redis.call('del', KEYS[1]);";
 
     private final SectorPlugin plugin;
     private final RedisManager redisManager;
@@ -266,13 +277,88 @@ public class SectorManager {
     }
 
     public CompletableFuture<Void> transferAcrossSeam(Player player, Sector destination, Location arrival,
-                                                      String playerData, org.bukkit.event.player.PlayerMoveEvent move) {
+                                                       String playerData, org.bukkit.event.player.PlayerMoveEvent move) {
         String target = new org.bson.Document("world", arrival.getWorld().getName())
                 .append("x", arrival.getX()).append("y", arrival.getY()).append("z", arrival.getZ())
                 .append("yaw", arrival.getYaw()).append("pitch", arrival.getPitch())
-                .append("seam", destination.getName()).toJson();
+                 .append("seam", destination.getName()).toJson();
+        if (plugin.getDurableSeams() != null) {
+            return transferDurableSeam(player, destination, playerData, move, target);
+        }
         return transferPlayerAsync(player, destination.getName(), playerData,
                  Map.of("player:final_teleport_target:" + player.getUniqueId(), target), 60, null, move);
+    }
+
+    private CompletableFuture<Void> transferDurableSeam(Player player, Sector destination, String snapshot,
+                                                        org.bukkit.event.player.PlayerMoveEvent move, String target) {
+        var transfers = plugin.getDurableSeams();
+        String source = plugin.getConfig().getString("this-sector-name", "");
+        if (isLockedSpawnBackend() || !SectorTransferRequest.isGameSeam(source, destination.getName(), "-")
+                || snapshot == null || snapshot.isEmpty())
+            return CompletableFuture.failedFuture(new IllegalArgumentException("Invalid durable seam"));
+        var payload = new SectorTransfers.Payload(snapshot, target, null);
+        var request = new SectorTransferRequest(player.getUniqueId(), destination.getName(), "-", UUID.randomUUID());
+        var dispatch = plugin.getUserManager().prepareTransferProfileAsync(player, move, request.operation())
+                .thenCompose(ignored -> plugin.querySector(SectorQuery.Kind.TRANSFER_SESSION, request.player().toString())
+                        .thenApply(UUID::fromString)
+                        .exceptionallyCompose(error -> {
+                            releaseDurableSource(player, request.operation());
+                            return CompletableFuture.failedFuture(error);
+                        }))
+                .thenCompose(session -> {
+                    var route = new SectorTransfers.Route(request.player(), request.operation(), session, source,
+                            request.destination(), request.exit());
+                    return stageDurableSeam(transfers, route, payload).thenCompose(staged -> {
+                        if (!staged) {
+                            releaseDurableSource(player, route.operation());
+                            return CompletableFuture.<Void>failedFuture(new IllegalStateException("Previous seam is unresolved"));
+                        }
+                        if (!plugin.getUserManager().isTransferPending(player))
+                            return CompletableFuture.<Void>failedFuture(new IllegalStateException("Seam source disconnected"));
+                        return plugin.querySector(SectorQuery.Kind.DURABLE_SEAM, request.encode()).<Void>thenApply(reply -> {
+                            if (!"dispatched".equals(reply)) throw new IllegalStateException("Proxy rejected the durable seam");
+                            return null;
+                        });
+                    }).exceptionallyCompose(error -> transfers.cancelPrepared(route)
+                            .thenCompose(cancelled -> cancelled ? CompletableFuture.completedFuture(true)
+                                    : transfers.read(route.player()).thenApply(current -> current == null
+                                            || (current.route().operation().equals(route.operation())
+                                            && current.phase() == SectorTransfers.Phase.CANCELLED)))
+                            .whenComplete((unrouted, cleanupError) -> {
+                                if (Boolean.TRUE.equals(unrouted)) releaseDurableSource(player, route.operation());
+                                if (cleanupError != null) plugin.getLogger().warning("Unresolved seam " + route.operation()
+                                        + ": " + cleanupError.getMessage());
+                            }).thenCompose(ignored -> CompletableFuture.failedFuture(error)));
+                });
+        dispatch.whenComplete((ignored, error) -> {
+            if (error == null) return;
+            plugin.getLogger().warning("Could not dispatch durable seam " + request.operation() + " for "
+                    + request.player() + ": " + error.getMessage());
+            BukkitTaskScheduler.execute(plugin, () -> {
+                if (Bukkit.getPlayer(request.player()) == player && player.isOnline())
+                    player.sendMessage(Messages.text("sector-manager.transfer-nie-powiodl-sie-jesli-polaczenie-nie"));
+            });
+        });
+        return dispatch;
+    }
+
+    private CompletableFuture<Boolean> stageDurableSeam(SectorTransfers transfers, SectorTransfers.Route route,
+                                                        SectorTransfers.Payload payload) {
+        return transfers.read(route.player()).thenCompose(previous -> {
+            if (previous == null || !previous.active())
+                return transfers.prepare(route, previous == null ? null : previous.route().operation(), payload);
+            if (previous.phase() == SectorTransfers.Phase.PREPARED
+                    && !previous.route().sourceSession().equals(route.sourceSession())) {
+                return transfers.cancelPrepared(previous.route()).thenCompose(cancelled ->
+                        cancelled ? transfers.prepare(route, previous.route().operation(), payload)
+                                : CompletableFuture.completedFuture(false));
+            }
+            return CompletableFuture.completedFuture(false);
+        });
+    }
+
+    private void releaseDurableSource(Player player, UUID operation) {
+        BukkitTaskScheduler.execute(plugin, () -> plugin.getUserManager().abortSectorTransfer(player, operation));
     }
 
     public CompletableFuture<Void> transferPlayerAsync(Player player, String sectorId, String playerData,
@@ -348,6 +434,10 @@ public class SectorManager {
         String playerName = player.getName();
         String sourceSector = plugin.getConfig().getString("this-sector-name", "");
         UUID transferId = UUID.randomUUID();
+        var request = new SectorTransferRequest(playerUuid, sectorId, spawnExit == null ? "-" : spawnExit, transferId);
+        boolean netty = plugin.usesNettyForSectorData();
+        String transferKey = "player:sector_transfer:" + playerUuid;
+        String transport = netty ? "netty" : "redis";
         Map<String, String> keysToWrite = new HashMap<>(transferKeys);
         CompletableFuture<Void> result = plugin.getUserManager().prepareTransferProfileAsync(player, initialSeamMove, transferId)
                  .thenCompose(saved -> redisManager.executeAsync(jedis -> {
@@ -364,21 +454,25 @@ public class SectorManager {
             arguments.add(0, Integer.toString(keys.size()));
             arguments.add(1, Integer.toString(ttlSeconds));
             arguments.add(RedisChannels.SECTOR_TRANSFER);
-            arguments.add(playerUuid + ":" + sectorId + ":" + (spawnExit == null ? "-" : spawnExit) + ":" + transferId);
+             arguments.add(request.encode());
             Map<String, String> snapshotKeys = new HashMap<>(keysToWrite);
             if (playerData != null) snapshotKeys.put("player:data:" + playerUuid, playerData);
-            arguments.add(new org.bson.Document("id", transferId.toString()).append("source", sourceSector)
-                    .append("destination", sectorId).append("state", "pending").append("entries", snapshotKeys).toJson());
-            keys.add("player:sector_transfer:" + playerUuid);
+             arguments.add(new org.bson.Document("id", transferId.toString()).append("source", sourceSector)
+                     .append("destination", sectorId).append("exit", request.exit()).append("transport", transport)
+                     .append("state", "pending").append("entries", snapshotKeys).toJson());
+             arguments.add(transport);
+             keys.add(transferKey);
             for (String target : List.of("player:final_teleport_target:", "player:force_sector_spawn:")) {
                 keys.add(target + playerUuid);
                 keys.add(target + playerUuid + ":request");
             }
             return ((Number) jedis.eval(PUBLISH_TRANSFER_SCRIPT, keys, arguments)).longValue();
-        })).thenCompose(proxySubscribers -> {
-            if (proxySubscribers > 0) return CompletableFuture.completedFuture(null);
-            BukkitTaskScheduler.execute(plugin, () -> plugin.getUserManager().abortSectorTransfer(player, transferId));
-            return CompletableFuture.failedFuture(new IllegalStateException(proxySubscribers == 0
+         })).thenCompose(staged -> {
+             if (staged > 0) {
+                 return netty ? dispatchNettyTransfer(player, request, transferKey) : CompletableFuture.completedFuture(null);
+             }
+             BukkitTaskScheduler.execute(plugin, () -> plugin.getUserManager().abortSectorTransfer(player, transferId));
+             return CompletableFuture.failedFuture(new IllegalStateException(staged == 0
                     ? "No proxy is subscribed to sector transfers" : "Previous sector transfer is still active"));
         });
 
@@ -395,7 +489,25 @@ public class SectorManager {
                 plugin.getLogger().warning("Transfer failed during shutdown for " + playerUuid);
             }
         });
-        return result;
+         return result;
+     }
+
+    private CompletableFuture<Void> dispatchNettyTransfer(Player player, SectorTransferRequest request, String transferKey) {
+        return plugin.querySector(SectorQuery.Kind.SECTOR_TRANSFER, request.encode()).<Void>thenApply(reply -> {
+            if (!"dispatched".equals(reply)) throw new IllegalStateException("Proxy rejected the staged sector transfer");
+            return null;
+        }).exceptionallyCompose(error -> redisManager.executeAsync(jedis ->
+                ((Number) jedis.eval(CANCEL_PENDING_NETTY_TRANSFER, List.of(transferKey),
+                        List.of(request.operation().toString()))).longValue())
+                .handle((removed, rollbackError) -> {
+                    if (rollbackError != null) {
+                        plugin.getLogger().warning("Could not check the pending transfer before releasing "
+                                + request.player() + ": " + rollbackError.getMessage());
+                    } else if (removed == 1L) {
+                        BukkitTaskScheduler.execute(plugin, () -> plugin.getUserManager().abortSectorTransfer(player, request.operation()));
+                    }
+                    return null;
+                }).thenCompose(ignored -> CompletableFuture.failedFuture(error)));
     }
 
     static String normalizeSectorName(String name) {

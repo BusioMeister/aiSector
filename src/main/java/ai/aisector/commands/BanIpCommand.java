@@ -130,9 +130,9 @@ public final class BanIpCommand implements CommandExecutor {
         }
         String banId = UUID.randomUUID().toString();
 
-        plugin.getRedisManager().executeAsync(jedis -> BanRedisScripts.writeBan(jedis,
-                "ban:ip:" + ip, "bans:ips", ip, "ip", displayName, reason, bannedBy,
-                now, expiresAt, banId, broadcast.toString(), kickUuid == null ? null : kick.toString()))
+        var ban = new ai.aisector.shared.database.NetworkBans.Ban("ip", ip, displayName, reason, bannedBy,
+                now, expiresAt, banId);
+        BanPersistence.write(plugin, ban, broadcast.toString(), kickUuid == null ? null : kick.toString())
                 .whenComplete((saved, error) -> BukkitTaskScheduler.execute(plugin, () -> {
             if (sender instanceof Player player && !player.isOnline()) return;
             if (error != null) {

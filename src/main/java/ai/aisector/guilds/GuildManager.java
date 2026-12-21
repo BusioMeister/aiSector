@@ -14,8 +14,6 @@ import org.bson.conversions.Bson;
 import org.bson.types.ObjectId;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
-import redis.clients.jedis.Jedis;
-import redis.clients.jedis.params.SetParams;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -24,7 +22,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Consumer;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -33,7 +30,8 @@ public class GuildManager {
 
     private void announceChange(String tag) {
         String sector = plugin.getConfig().getString("this-sector-name", "");
-        plugin.getRedisManager().publishAsync(CHANGE_CHANNEL, sector + ":" + tag).exceptionally(error -> {
+        plugin.publishSectorNotice(ai.aisector.shared.net.SectorQuery.Kind.GUILD_CHANGED, CHANGE_CHANNEL,
+                sector + ":" + tag).exceptionally(error -> {
             plugin.getLogger().warning("Could not refresh guild " + tag + " on other sectors: " + error.getMessage());
             return null;
         });
@@ -46,6 +44,13 @@ public class GuildManager {
     public boolean permissionsRefreshing(String tag) { return refreshingPermissions.containsKey(tag); }
 
     public CompletableFuture<Guild> refreshRemoteChange(String tag) {
+        return reloadRemoteGuild(tag).thenApply(guild -> {
+            if (!isPersistencePending(tag) && !deletingTags.contains(tag)) reconcileOnlineGuildMembers(tag);
+            return guild;
+        });
+    }
+
+    private CompletableFuture<Guild> reloadRemoteGuild(String tag) {
         Object token = new Object();
         refreshingPermissions.put(tag, token);
         var current = pendingReloads.get(tag);
@@ -61,6 +66,49 @@ public class GuildManager {
             }, 40L);
         });
     }
+
+    private final java.util.concurrent.atomic.AtomicBoolean cacheSweepPending = new java.util.concurrent.atomic.AtomicBoolean();
+
+    /** Recover missed Netty invalidations without replacing newer local writes with a bulk snapshot. */
+    public void reconcileMissedChanges() {
+        if (!isReady() || !cacheSweepPending.compareAndSet(false, true)) return;
+        mongo.executeAsync(() -> col().find()
+                .projection(new Document("tag", 1).append("_version", 1).append("_generation", 1))
+                .into(new ArrayList<>())).thenCompose(rows -> {
+            Set<String> missing = new HashSet<>(guildsByTag.keySet());
+            Set<String> changed = new HashSet<>();
+            for (Document row : rows) {
+                if (!(row.get("tag") instanceof String storedTag)) continue;
+                String tag = normalizeTag(storedTag);
+                if (tag == null || !isValidPersistentTag(tag)) continue;
+                missing.remove(tag);
+                if (!Objects.equals(mongoGenerationsByTag.get(tag), documentGeneration(row))
+                        || !Objects.equals(mongoVersionsByTag.get(tag), documentVersion(row))) changed.add(tag);
+            }
+            changed.addAll(missing);
+            changed.removeIf(tag -> deletingTags.contains(tag) || isPersistencePending(tag));
+            if (changed.isEmpty()) return CompletableFuture.completedFuture(null);
+
+            var tags = new ArrayList<>(changed);
+            Set<String> reconciled = ConcurrentHashMap.newKeySet();
+            CompletableFuture<Void> refresh = CompletableFuture.completedFuture(null);
+            for (int start = 0; start < tags.size(); start += 8) {
+                var batch = tags.subList(start, Math.min(start + 8, tags.size()));
+                refresh = refresh.thenCompose(ignored -> CompletableFuture.allOf(batch.stream()
+                        .map(tag -> reloadRemoteGuild(tag).handle((guild, error) -> {
+                            if (error == null && !isPersistencePending(tag) && !deletingTags.contains(tag)) reconciled.add(tag);
+                            return null;
+                        })).toArray(CompletableFuture[]::new)));
+            }
+            return refresh.thenRun(() -> {
+                if (!reconciled.isEmpty()) reconcileOnlineGuildMembers(reconciled);
+            });
+        }).whenComplete((ignored, error) -> {
+            cacheSweepPending.set(false);
+            if (error != null) plugin.getLogger().warning("Could not reconcile guild cache from MongoDB: " + error.getMessage());
+        });
+    }
+
     private static final long RELOAD_CACHE_TTL_NANOS = 2_000_000_000L;
 
     private static final class MissingGuildException extends RuntimeException {
@@ -298,7 +346,7 @@ public class GuildManager {
 
     // ===== CRUD GILDII =====
 
-    /** Creates the guild under a short-lived Redis lock shared by all backends. */
+    /** Creates the guild under the common territory lock for all backends. */
     public CompletableFuture<Guild> createGuildAsync(Guild guild) {
         if (guild == null || !isValidPersistentTag(guild.getTag()) || guild.getOwner() == null) {
             return CompletableFuture.failedFuture(new IllegalArgumentException("Invalid guild data"));
@@ -309,12 +357,11 @@ public class GuildManager {
         }
         if (initialLoad.isCompletedExceptionally()) return initialLoad.thenApply(ignored -> null);
 
-        String lockKey = "aisector:guild:territory-create";
+        String lockKey = GuildOperationLock.TERRITORY;
         String token = UUID.randomUUID().toString();
-        return plugin.getRedisManager().executeAsync(jedis ->
-                        jedis.set(lockKey, token, SetParams.setParams().nx().px(120_000)))
+        return plugin.getGuildLocks().tryAcquireAsync(lockKey, token)
                 .thenCompose(acquired -> {
-                    if (!"OK".equals(acquired)) return CompletableFuture.completedFuture(null);
+                    if (!acquired) return CompletableFuture.completedFuture(null);
 
                     CompletableFuture<Guild> creation = mongo.findOneAsync("guilds",
                                     Filters.regex("tag", tagFilter(key)))
@@ -356,20 +403,8 @@ public class GuildManager {
                                             return guild;
                                         });
                             });
-                    creation.whenComplete((created, error) -> releaseCreateLock(lockKey, token));
+                     creation.whenComplete((created, error) -> plugin.getGuildLocks().releaseAsync(lockKey, token));
                     return creation;
-                });
-    }
-
-    private void releaseCreateLock(String lockKey, String token) {
-        String releaseScript = "if redis.call('get', KEYS[1]) == ARGV[1] then "
-                + "return redis.call('del', KEYS[1]) else return 0 end";
-        plugin.getRedisManager().executeAsync(jedis ->
-                        jedis.eval(releaseScript, Collections.singletonList(lockKey), Collections.singletonList(token)))
-                .exceptionally(error -> {
-                    plugin.getLogger().warning("Could not release guild creation lock " + lockKey + ": "
-                            + error.getMessage());
-                    return null;
                 });
     }
 
@@ -388,7 +423,7 @@ public class GuildManager {
         long version = cacheVersions.merge(key, 1L, Long::sum);
         guildsByTag.put(key, guild);
         lastRefreshByTag.put(key, System.nanoTime());
-        return enqueuePersistence(key, version, guild.getOwner(), () -> withGuildMutationLock(key, jedis -> {
+        return enqueuePersistence(key, version, guild.getOwner(), () -> withGuildMutationLock(key, () -> {
             long expectedMongoVersion = mongoVersionsByTag.getOrDefault(key, 0L);
             UpdateResult result = col().updateOne(
                     guildIdentityFilter(guild.getTag(), expectedMongoVersion, expectedGeneration),
@@ -417,7 +452,7 @@ public class GuildManager {
         guildsByTag.remove(key);
         lastRefreshByTag.remove(key);
         CompletableFuture<Boolean> deletion = enqueuePersistence(key, version, guild.getOwner(), () -> {
-            withGuildMutationLock(key, jedis -> {
+             withGuildMutationLock(key, () -> {
                 long expectedMongoVersion = mongoVersionsByTag.getOrDefault(key, 0L);
                 Document existingDocument = col().find(Filters.eq("tag", guild.getTag())).first();
                 String generation = existingDocument == null
@@ -461,12 +496,12 @@ public class GuildManager {
                     JsonObject invalidation = new JsonObject();
                     invalidation.addProperty("tag", key);
                     invalidation.addProperty("generation", generation);
-                    try {
-                        jedis.publish(RedisChannels.GUILD_DELETED, invalidation.toString());
-                    } catch (RuntimeException publishError) {
-                        plugin.getLogger().severe("Guild " + key + " was deleted but cache invalidation "
-                                + "could not be published: " + publishError.getMessage());
-                    }
+                     plugin.publishSectorNotice(ai.aisector.shared.net.SectorQuery.Kind.GUILD_DELETED,
+                             RedisChannels.GUILD_DELETED, invalidation.toString()).exceptionally(error -> {
+                         plugin.getLogger().severe("Guild " + key + " was deleted but cache invalidation "
+                                 + "could not be published: " + error.getMessage());
+                         return null;
+                     });
                 }
             });
         }).thenApply(ignored -> true);
@@ -486,29 +521,16 @@ public class GuildManager {
         return deletion;
     }
 
-    private void withGuildMutationLock(String tag, Consumer<Jedis> mutation) {
-        String lockKey = "aisector:guild:create:" + tag;
-        String token = UUID.randomUUID().toString();
-        try (Jedis jedis = plugin.getRedisManager().getJedis()) {
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-            String acquired = null;
-            do {
-                acquired = jedis.set(lockKey, token, SetParams.setParams().nx().px(120_000));
-                if ("OK".equals(acquired)) break;
-                Thread.sleep(100L);
-            } while (System.nanoTime() < deadline);
-            if (!"OK".equals(acquired)) throw new GuildMutationLockBusyException(tag);
-            try {
-                mutation.accept(jedis);
-            } finally {
-                String releaseScript = "if redis.call('get', KEYS[1]) == ARGV[1] then "
-                        + "return redis.call('del', KEYS[1]) else return 0 end";
-                try {
-                    jedis.eval(releaseScript, Collections.singletonList(lockKey), Collections.singletonList(token));
-                } catch (RuntimeException releaseError) {
-                    plugin.getLogger().warning("Could not release guild mutation lock " + lockKey + ": "
-                            + releaseError.getMessage());
-                }
+    private void withGuildMutationLock(String tag, Runnable mutation) {
+         String lockKey = GuildOperationLock.tagKey(tag);
+         String token = UUID.randomUUID().toString();
+         var locks = plugin.getGuildLocks();
+         try {
+             if (!locks.acquireForMutation(lockKey, token)) throw new GuildMutationLockBusyException(tag);
+             try {
+                 mutation.run();
+             } finally {
+                 locks.release(lockKey, token);
             }
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
@@ -636,17 +658,22 @@ public class GuildManager {
     }
 
     private void reconcileOnlineGuildMembers(String tag) {
+        reconcileOnlineGuildMembers(Set.of(tag));
+    }
+
+    private void reconcileOnlineGuildMembers(Set<String> tags) {
         try {
             Bukkit.getScheduler().runTask(plugin, () -> {
                 for (Player player : Bukkit.getOnlinePlayers()) {
                     User user = plugin.getUserManager().getUser(player.getUniqueId());
                     if (user == null) continue;
                     Guild actualGuild = getGuildByMember(player.getUniqueId());
+                    String currentTag = normalizeTag(user.getGuildTag());
+                    String actualTag = actualGuild == null ? null : normalizeTag(actualGuild.getTag());
+                    if ((currentTag == null || !tags.contains(currentTag)) && (actualTag == null || !tags.contains(actualTag))) continue;
                     if (actualGuild == null) {
-                        if (tag.equalsIgnoreCase(user.getGuildTag())) {
-                            user.setGuildTag(null);
-                            user.setGuildRole(null);
-                        }
+                        user.setGuildTag(null);
+                        user.setGuildRole(null);
                     } else if (player.getUniqueId().equals(actualGuild.getOwner())) {
                         user.setGuildTag(actualGuild.getTag());
                         user.setGuildRole("OWNER");

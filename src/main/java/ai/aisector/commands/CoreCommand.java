@@ -1,6 +1,7 @@
 package ai.aisector.commands;
 
 import ai.aisector.SectorPlugin;
+import ai.aisector.shared.net.SectorQuery;
 import ai.aisector.utils.BukkitTaskScheduler;
 import ai.aisector.utils.Messages;
 import org.bukkit.Bukkit;
@@ -20,18 +21,26 @@ public final class CoreCommand implements TabExecutor {
     public CoreCommand(SectorPlugin plugin) { this.plugin = plugin; }
 
     public void subscribe() {
+        if (plugin.usesNettyForSectorData()) {
+            plugin.onSectorNotice(SectorQuery.Kind.RELOAD_MESSAGES,
+                    request -> Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> reloadRemote(request)));
+            return;
+        }
         plugin.getRedisManager().subscribe(new redis.clients.jedis.JedisPubSub() {
             @Override public void onMessage(String channel, String request) {
-                if (!Messages.RELOAD_CHANNEL.equals(channel) || request == null || request.length() != 36
-                        || request.equals(instance)) return;
-                try {
-                    UUID.fromString(request);
-                    Messages.reload();
-                } catch (IllegalArgumentException | IOException error) {
-                    plugin.getLogger().warning("Could not apply network message reload: " + error.getMessage());
-                }
+                if (Messages.RELOAD_CHANNEL.equals(channel)) reloadRemote(request);
             }
         }, Messages.RELOAD_CHANNEL);
+    }
+
+    private void reloadRemote(String request) {
+        if (request == null || request.length() != 36 || request.equals(instance)) return;
+        try {
+            UUID.fromString(request);
+            Messages.reload();
+        } catch (IllegalArgumentException | IOException error) {
+            plugin.getLogger().warning("Could not apply network message reload: " + error.getMessage());
+        }
     }
 
     @Override
@@ -51,7 +60,7 @@ public final class CoreCommand implements TabExecutor {
                 BukkitTaskScheduler.execute(plugin, () -> sender.sendMessage(Messages.text("core.failed", error.getMessage())));
                 return;
             }
-            plugin.getRedisManager().publishAsync(Messages.RELOAD_CHANNEL, instance).whenComplete((count, error) ->
+            plugin.publishSectorNotice(SectorQuery.Kind.RELOAD_MESSAGES, Messages.RELOAD_CHANNEL, instance).whenComplete((count, error) ->
                     BukkitTaskScheduler.execute(plugin, () -> sender.sendMessage(error == null
                             ? Messages.text("core.success") : Messages.text("core.local-only"))));
         });

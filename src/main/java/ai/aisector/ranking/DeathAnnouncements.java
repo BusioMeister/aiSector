@@ -1,6 +1,7 @@
 package ai.aisector.ranking;
 
 import ai.aisector.SectorPlugin;
+import ai.aisector.shared.net.SectorQuery;
 import ai.aisector.guilds.GuildIncognito;
 import ai.aisector.utils.BukkitTaskScheduler;
 import ai.aisector.utils.Messages;
@@ -36,8 +37,8 @@ public final class DeathAnnouncements {
                     + "|" + (playerKill ? CombatRanking.memberTag(plugin, killer) : "")
                     + "|" + (playerKill ? GuildIncognito.chatIdentity(plugin, killer) : "");
         }
-        plugin.getRedisManager().publishAsync(CHANNEL, message).whenComplete((subscribers, error) -> {
-            // On a Redis error the publish may already have reached subscribers. Avoid
+        plugin.publishSectorNotice(SectorQuery.Kind.DEATH, CHANNEL, message).whenComplete((subscribers, error) -> {
+            // On a transport error the publish may already have reached subscribers. Avoid
             // repeating it when the result is uncertain.
             if (error != null) {
                 plugin.getLogger().warning("Could not confirm global death announcement: " + error.getMessage());

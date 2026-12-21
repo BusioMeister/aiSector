@@ -22,6 +22,29 @@ mongodb:
   uri: "mongodb://127.0.0.1:27017"
   database: "users"
 
+global-spawn:
+  storage: "redis"
+  # For the initial Mongo database only, copy the verified global-spawn JSON here before switching.
+  bootstrap-json: ""
+
+private-messages:
+  storage: "redis"
+
+moderation:
+  storage: "redis"
+
+backups:
+  # Switch all sectors together after reconciling existing Redis pending backups.
+  pending-storage: "redis"
+
+sector-transfers:
+  # Must agree with -Daisector.transfer.mongo-seams=true on Velocity.
+  mongo-seams: false
+
+guilds:
+  # All Paper sectors must share one lock store.
+  lock-storage: "redis"
+
 # This database is unused by current features; enable only when configured.
 mysql:
   enabled: false

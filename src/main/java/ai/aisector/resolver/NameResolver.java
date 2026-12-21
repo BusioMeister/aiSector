@@ -1,6 +1,7 @@
 package ai.aisector.resolver;
 
 import ai.aisector.SectorPlugin;
+import ai.aisector.shared.net.SectorQuery;
 import com.mongodb.client.model.Filters;
 import org.bukkit.Bukkit;
 import org.bson.Document;
@@ -62,11 +63,14 @@ public class NameResolver {
         }
 
         String nameLower = username.toLowerCase(Locale.ROOT);
-        return plugin.getRedisManager().hgetAsync("global:players", nameLower)
+        var onlineUuid = plugin.usesNettyForSectorData()
+                ? plugin.querySector(SectorQuery.Kind.ONLINE_UUID, username)
+                : plugin.getRedisManager().hgetAsync("global:players", nameLower);
+        return onlineUuid
                 .handle((uuidValue, error) -> error == null ? parseUuid(uuidValue) : Optional.<UUID>empty())
-                .thenCompose(redisUuid -> {
-                    if (redisUuid.isPresent()) {
-                        return CompletableFuture.completedFuture(redisUuid);
+                .thenCompose(remoteUuid -> {
+                    if (remoteUuid.isPresent()) {
+                        return CompletableFuture.completedFuture(remoteUuid);
                     }
                     return plugin.getMongoDBManager()
                             .findOneAsync("users", Filters.regex("name",

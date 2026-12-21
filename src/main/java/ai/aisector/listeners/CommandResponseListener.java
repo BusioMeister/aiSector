@@ -24,12 +24,14 @@ import redis.clients.jedis.Jedis;
 import redis.clients.jedis.JedisPubSub;
 
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 public class CommandResponseListener extends JedisPubSub {
     private static final String SAVE_AND_ACK_SCRIPT = "if redis.call('get', KEYS[2]) ~= ARGV[5] then return -1; end; "
             + "local previous = redis.call('get', KEYS[1]); local previousTtl = redis.call('ttl', KEYS[1]); "
             + "redis.call('setex', KEYS[1], ARGV[1], ARGV[2]); "
             + "redis.call('setex', KEYS[3], ARGV[1], ARGV[5] .. ':' .. ARGV[2]); "
+            + "if ARGV[6] == 'netty' then redis.call('del', KEYS[2]); return 1; end; "
             + "local subscribers = redis.call('publish', ARGV[3], ARGV[4]); "
             + "if subscribers == 0 then "
             + "if previous then if previousTtl > 0 then redis.call('setex', KEYS[1], previousTtl, previous); "
@@ -41,6 +43,7 @@ public class CommandResponseListener extends JedisPubSub {
             + "if redis.call('get', KEYS[2]) == ARGV[5] then redis.call('del', KEYS[2]); end; "
             + "return subscribers";
     private static final String PUBLISH_SAVE_FAILURE_SCRIPT = "if redis.call('get', KEYS[1]) ~= ARGV[1] then return -1; end; "
+            + "if ARGV[4] == 'netty' then return redis.call('del', KEYS[1]); end; "
             + "local subscribers = redis.call('publish', ARGV[2], ARGV[3]); "
             + "if subscribers > 0 and redis.call('get', KEYS[1]) == ARGV[1] then redis.call('del', KEYS[1]); end; "
             + "return subscribers";
@@ -77,6 +80,14 @@ public class CommandResponseListener extends JedisPubSub {
 
     @Override
     public void onMessage(String channel, String message) {
+        handleMessage(channel, message, false);
+    }
+
+    public void onNettySaveRequest(String message) {
+        handleMessage(RedisChannels.SAVE_PLAYER_DATA, message, true);
+    }
+
+    private void handleMessage(String channel, String message, boolean nettySave) {
         if (channel == null || message == null || message.length() > 1_048_576) {
             plugin.getLogger().warning("Ignoring empty or oversized Redis command message on " + channel);
             return;
@@ -121,9 +132,8 @@ public class CommandResponseListener extends JedisPubSub {
                     }
                     return;
                 }
-                // The request is broadcast to every backend; only the backend currently
-                // hosting this player may acknowledge it.
-                if (playerToSave == null || !playerToSave.isOnline()) {
+                 if (plugin.usesNettyForSectorData() != nettySave) return;
+                 if (playerToSave == null || !playerToSave.isOnline()) {
                     return;
                 }
                 if (sectorManager.isLockedSpawnBackend() && !allowsLockedSpawnAdminTransfer(data, playerToSave.isOp())) {
@@ -156,13 +166,16 @@ public class CommandResponseListener extends JedisPubSub {
                     Object result = jedis.eval(SAVE_AND_ACK_SCRIPT,
                              java.util.List.of("player:data:" + uuidString,
                                      "player:transfer_save_request:" + uuidString, "player:data:" + uuidString + ":request"),
-                            java.util.List.of("60", snapshot, RedisChannels.SAVE_PLAYER_DATA_ACK,
-                                    acknowledgement.toString(), requestId));
+                             java.util.List.of("60", snapshot, RedisChannels.SAVE_PLAYER_DATA_ACK,
+                                     acknowledgement.toString(), requestId, nettySave ? "netty" : "redis"));
                     if (!(result instanceof Number status)) {
                         throw new IllegalStateException("Unexpected transfer save result");
                     }
                     return status.longValue() > 0;
-                });
+                 }).thenCompose(stored -> {
+                     if (!stored || !nettySave) return CompletableFuture.completedFuture(stored);
+                     return sendNettySaveAcknowledgement(acknowledgement).thenApply(ignored -> true);
+                 });
                 }).whenComplete((ignored, error) -> {
                     if (error != null) {
                         plugin.getLogger().severe("Nie udało się zapisać danych transferowych dla "
@@ -201,6 +214,11 @@ public class CommandResponseListener extends JedisPubSub {
                 if (request == null) return;
                 String targetName = request.targetName();
                 Player targetPlayer = Bukkit.getPlayerExact(targetName);
+                boolean netty = plugin.usesNettyForSectorData();
+                String lookup = stringField(data, "requestId");
+                if (netty && (targetPlayer == null || lookup == null
+                        || !UUID.fromString(lookup).toString().equals(lookup)
+                        || !targetPlayer.getUniqueId().toString().equals(stringField(data, "targetUUID")))) return;
 
                 // Sprawdzamy, czy gracz, którego szuka Velocity, jest na TYM serwerze
                 if (targetPlayer != null && targetPlayer.isOnline()) {
@@ -209,6 +227,7 @@ public class CommandResponseListener extends JedisPubSub {
 
                     // Tak, gracz jest u nas! Odpowiadamy do Velocity z jego pełną lokalizacją.
                     JsonObject response = new JsonObject();
+                    if (netty) response.addProperty("requestId", lookup);
                     response.addProperty("adminUUID", request.adminUuid().toString());
                     response.addProperty("targetUUID", targetPlayer.getUniqueId().toString());
                     String targetServerName = plugin.getConfig().getString("this-sector-name", "");
@@ -228,7 +247,8 @@ public class CommandResponseListener extends JedisPubSub {
                     response.add("location", locationJson);
 
                     String responsePayload = response.toString();
-                    plugin.getRedisManager().publishAsync(RedisChannels.ADMIN_LOCATION_RESPONSE, responsePayload)
+                    plugin.publishSectorNotice(ai.aisector.shared.net.SectorQuery.Kind.ADMIN_TP_LOCATION,
+                                    RedisChannels.ADMIN_LOCATION_RESPONSE, responsePayload)
                             .exceptionally(error -> {
                                 plugin.getLogger().warning("Could not publish admin teleport location: "
                                         + error.getMessage());
@@ -270,14 +290,24 @@ public class CommandResponseListener extends JedisPubSub {
         acknowledgement.addProperty("requestId", requestId);
         acknowledgement.addProperty("uuid", uuid);
         acknowledgement.addProperty("success", saved);
-        plugin.getRedisManager().executeAsync(jedis -> jedis.eval(PUBLISH_SAVE_FAILURE_SCRIPT,
-                        java.util.Collections.singletonList("player:transfer_save_request:" + uuid),
-                        java.util.List.of(requestId, RedisChannels.SAVE_PLAYER_DATA_ACK,
-                                acknowledgement.toString())))
+        boolean netty = plugin.usesNettyForSectorData();
+        plugin.getRedisManager().executeAsync(jedis -> ((Number) jedis.eval(PUBLISH_SAVE_FAILURE_SCRIPT,
+                         java.util.Collections.singletonList("player:transfer_save_request:" + uuid),
+                         java.util.List.of(requestId, RedisChannels.SAVE_PLAYER_DATA_ACK,
+                                 acknowledgement.toString(), netty ? "netty" : "redis"))).longValue())
+                 .thenCompose(staged -> netty && staged > 0 ? sendNettySaveAcknowledgement(acknowledgement)
+                         : CompletableFuture.completedFuture(null))
                 .exceptionally(error -> {
                     plugin.getLogger().severe("Nie udało się potwierdzić zapisu gracza " + uuid + ": "
                             + error.getMessage());
                     return null;
+                });
+    }
+
+    private CompletableFuture<Void> sendNettySaveAcknowledgement(JsonObject acknowledgement) {
+        return plugin.querySector(ai.aisector.shared.net.SectorQuery.Kind.TRANSFER_SAVE_ACK, acknowledgement.toString())
+                .thenAccept(reply -> {
+                    if (!"1".equals(reply)) throw new IllegalStateException("Proxy did not accept the transfer save acknowledgement");
                 });
     }
 

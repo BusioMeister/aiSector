@@ -4,7 +4,7 @@ import ai.aisector.utils.Messages;
 
 import ai.aisector.SectorPlugin;
 import ai.aisector.shared.RedisChannels;
-import ai.aisector.database.RedisManager;
+import ai.aisector.shared.net.SectorQuery;
 import ai.aisector.utils.BukkitTaskScheduler;
 import com.google.gson.JsonObject;
 import org.bukkit.command.Command;
@@ -17,12 +17,10 @@ import java.util.Locale;
 public class WeatherCommand implements CommandExecutor {
 
     private final SectorPlugin plugin;
-    private final RedisManager redisManager;
     private final List<String> weatherTypes = Arrays.asList("clear", "rain", "thunder");
 
     public WeatherCommand(SectorPlugin plugin) {
         this.plugin = plugin;
-        this.redisManager = plugin.getRedisManager();
     }
 
     @Override
@@ -44,8 +42,7 @@ public class WeatherCommand implements CommandExecutor {
         weatherUpdate.addProperty("weatherType", weather);
         weatherUpdate.addProperty("admin", sender.getName()); // Dodajemy informację, kto zmienił pogodę
 
-        // Publikujemy wiadomość na globalnym kanale Redis
-        redisManager.publishAsync(RedisChannels.GLOBAL_WEATHER_CHANGE, weatherUpdate.toString())
+        plugin.publishSectorNotice(SectorQuery.Kind.WEATHER, RedisChannels.GLOBAL_WEATHER_CHANGE, weatherUpdate.toString())
                 .whenComplete((subscribers, error) -> BukkitTaskScheduler.execute(plugin, () -> {
                     if (sender instanceof org.bukkit.entity.Player player && !player.isOnline()) return;
                     if (error != null || subscribers == null || subscribers == 0) {

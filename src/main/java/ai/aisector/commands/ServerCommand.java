@@ -5,6 +5,7 @@ package ai.aisector.commands;
 import ai.aisector.utils.Messages;
 import ai.aisector.SectorPlugin;
 import ai.aisector.shared.RedisChannels;
+import ai.aisector.shared.net.SectorQuery;
 import org.bukkit.command.*;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
@@ -31,9 +32,9 @@ public class ServerCommand implements CommandExecutor {
         JSONObject req = new JSONObject();
         req.put("action", sub);
         req.put("by", by);
-        req.put("countdown", 30); // sekundy
+        req.put("countdown", sub.equals("on") ? 30 : 0);
         String request = req.toString();
-        plugin.getRedisManager().publishAsync(RedisChannels.MAINTENANCE_TOGGLE, request)
+        plugin.publishSectorNotice(SectorQuery.Kind.MAINTENANCE, RedisChannels.MAINTENANCE_TOGGLE, request)
                 .whenComplete((subscribers, error) -> BukkitTaskScheduler.execute(plugin, () -> {
                     if (sender instanceof Player player && !player.isOnline()) return;
                     if (error != null || subscribers == null || subscribers == 0) {

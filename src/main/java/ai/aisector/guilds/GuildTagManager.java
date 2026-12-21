@@ -70,6 +70,11 @@ public class GuildTagManager {
 
     // Główna metoda – wołamy ją dla WIDZA
     public void updateTagsFor(Player viewer) {
+        if (plugin.usesNettyForSectorData() && !Bukkit.isPrimaryThread()) {
+            ai.aisector.utils.BukkitTaskScheduler.execute(plugin, () -> updateTagsFor(viewer));
+            return;
+        }
+        if (plugin.usesNettyForSectorData() && Bukkit.getPlayer(viewer.getUniqueId()) != viewer) return;
         User viewerUser = userManager.loadOrGetUser(viewer);
 
         List<String> playerData = new ArrayList<>();
@@ -86,8 +91,12 @@ public class GuildTagManager {
             playerData.add(data);
         }
 
-        // WYSYŁAJ PAKIET
         String[] playersArray = playerData.toArray(new String[0]);
+        if (plugin.usesNettyForSectorData()) {
+            // Both the viewer and the targets belong to this backend's scoreboard.
+            applyGuildTags(viewer, playersArray);
+            return;
+        }
         GuildTagUpdatePacket packet = new GuildTagUpdatePacket(viewer.getUniqueId().toString(), playersArray);
         String viewerName = viewer.getName();
         packetPublisher.publishAsync(RedisChannels.PACKET, packet)

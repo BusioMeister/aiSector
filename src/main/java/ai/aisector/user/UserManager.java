@@ -13,8 +13,7 @@ import org.bukkit.World;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.potion.PotionEffect;
-import redis.clients.jedis.Jedis;
-import redis.clients.jedis.params.SetParams;
+import ai.aisector.guilds.GuildOperationLock;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -335,17 +334,11 @@ public class UserManager {
         }
 
         String normalizedTag = guildTag.trim().toUpperCase(Locale.ROOT);
-        String lockKey = "aisector:guild:create:" + normalizedTag;
+        String lockKey = GuildOperationLock.tagKey(normalizedTag);
         String token = UUID.randomUUID().toString();
-        try (Jedis jedis = plugin.getRedisManager().getJedis()) {
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-            String acquired = null;
-            do {
-                acquired = jedis.set(lockKey, token, SetParams.setParams().nx().px(120_000));
-                if ("OK".equals(acquired)) break;
-                Thread.sleep(100L);
-            } while (System.nanoTime() < deadline);
-            if (!"OK".equals(acquired)) {
+        var locks = plugin.getGuildLocks();
+        try {
+            if (!locks.acquireForMutation(lockKey, token)) {
                 throw new IllegalStateException("Timed out waiting for guild mutation lock " + normalizedTag);
             }
 
@@ -374,15 +367,7 @@ public class UserManager {
                     throw new IllegalStateException("Guild changed during membership assignment; retry with current guild data");
                 }
             } finally {
-                String releaseScript = "if redis.call('get', KEYS[1]) == ARGV[1] then "
-                        + "return redis.call('del', KEYS[1]) else return 0 end";
-                try {
-                    jedis.eval(releaseScript, java.util.Collections.singletonList(lockKey),
-                            java.util.Collections.singletonList(token));
-                } catch (RuntimeException exception) {
-                    plugin.getLogger().warning("Could not release guild profile lock " + lockKey + ": "
-                            + exception.getMessage());
-                }
+                locks.release(lockKey, token);
             }
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();

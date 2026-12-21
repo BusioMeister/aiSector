@@ -44,11 +44,12 @@ public class SendCommand implements CommandExecutor {
         // Krok B: Wysyłamy prośbę do Velocity o zorganizowanie transferu.
         JsonObject request = new JsonObject();
         request.addProperty("requesterName", sender.getName());
+        if (sender instanceof Player player) request.addProperty("requesterUuid", player.getUniqueId().toString());
         request.addProperty("targetName", targetName);
         request.addProperty("targetSector", targetSector);
 
         sender.sendMessage(Messages.text("send-command.przetwarzanie-prosby-o-wyslanie-gracza"));
-        plugin.getRedisManager().publishAsync(RedisChannels.SEND_REQUEST, request.toString())
+        plugin.publishSectorNotice(ai.aisector.shared.net.SectorQuery.Kind.SEND_REQUEST, RedisChannels.SEND_REQUEST, request.toString())
                 .whenComplete((subscribers, error) -> BukkitTaskScheduler.execute(plugin, () -> {
                     if (sender instanceof Player player && !player.isOnline()) return;
                     if (error != null || subscribers == null || subscribers == 0) {

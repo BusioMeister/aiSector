@@ -80,14 +80,14 @@ public class BanCommand implements CommandExecutor {
         String banId = UUID.randomUUID().toString();
         long createdAt = System.currentTimeMillis();
 
-        plugin.getRedisManager().executeAsync(jedis -> BanRedisScripts.writeBan(jedis,
-                "ban:user:" + uuid, "bans:users", uuid.toString(), "user", targetName, reason, bannedBy,
-                createdAt, expiresAt, banId, broadcast.toString(), kick.toString()))
+        var ban = new ai.aisector.shared.database.NetworkBans.Ban("user", uuid.toString(), targetName, reason, bannedBy,
+                createdAt, expiresAt, banId);
+        BanPersistence.write(plugin, ban, broadcast.toString(), kick.toString())
                 .whenComplete((saved, error) -> BukkitTaskScheduler.execute(plugin, () -> {
             if (sender instanceof Player player && !player.isOnline()) return;
             if (error != null) {
                 plugin.getLogger().warning("Could not persist ban for " + uuid + ": " + error.getMessage());
-                sender.sendMessage(Messages.text("ban-command.nie-udalo-sie-zapisac-bana-w-redis"));
+                sender.sendMessage(Messages.text("ban-command.nie-udalo-sie-zapisac-bana"));
                 return;
             }
             Player online = Bukkit.getPlayer(uuid);

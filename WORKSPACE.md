@@ -22,6 +22,45 @@ Restore sprawdza manifest SHA-256 z normalizacją CRLF/LF i **nie nadpisuje**
 istniejących różniących się plików ani katalogów repozytoriów. Kopiuje parent,
 shared, tools i dokumentację do katalogu nadrzędnego dwóch klonów.
 
+## Próba ręczna migracji Netty/Mongo na Windows
+
+Do przeglądu tej migracji pobierz gałąź `netty-migration` z obu repozytoriów
+(`git clone --branch netty-migration …`) przed odtworzeniem workspace.
+Następnie uruchom w katalogu nadrzędnym:
+
+```powershell
+$env:LASTPLAY_TEST_MONGO = '1'
+.\LASTPLAY.cmd
+```
+
+Ta opcja tworzy oddzielną kopię w `run/lastplay-mongo-test`, z próbą
+trwałego przejścia GameWest ↔ GameEast, backupami i blokadami gildii w
+MongoDB. Minecraft Java **26.3**: `127.0.0.1:25575`, panel:
+`http://127.0.0.1:8787`. Na tych samych portach może pracować tylko jedna
+kopia. Szczegóły wymagań są w odtworzonym `README.md`.
+
+1. `/sectorinfo`: trzy sektory online, każdy pokazuje TPS i RAM.
+   Na Spawnie sprawdź, że `/server GameEast` nie omija blokady, po czym
+   wyjdź przyciskiem na gąbce.
+2. Na sektorze gry daj sobie przedmiot i zbroję, wybierz wyraźnie inny
+   slot, włącz `/fly`, unieś się i podejdź do granicy. `/tppos -2 141 0`
+   ustawia po zachodniej stronie granicy. Przejdź przez `X=0` i wróć
+   po upływie blokady przejścia. `/sektor <TwójNick>` powinien za każdym
+   razem pokazać właściwy sektor; ekwipunek, zbroja, XP, aktywny slot i
+   lot mają się zachować.
+3. Z drugim graczem sprawdź `/tpa <nick>` i `/tpaccept` (na jednym i na
+   różnych sektorach), zdalne `/tp <nick>` oraz `/alert test`. Ogłoszenie
+   ma dotrzeć po jednym razie; teleporty nie powinny powielać przedmiotów.
+4. Po śmierci na sektorze gry sprawdź respawn na ustawionym spawnie.
+   Zamknij i ponownie otwórz połączenie po normalnym przejściu granicy:
+   ma wczytać się właściwy sektor i stan gracza.
+5. Zatrzymaj całość przyciskiem „Wyłącz wszystko z zapisem”. W
+   `run/lastplay-mongo-test/Proxy.log` oczekiwany jest `SAFE_SHUTDOWN_READY`.
+   Po ponownym starcie sprawdź zapisany stan.
+
+Ten profil testuje przeniesione funkcje; nadal uruchamia odizolowany
+Redis dla pozostałych ścieżek.
+
 ## Zakres publikacji
 
 - Pełne źródła obu pluginów i shared, unit tests, wrapper i POM-y.

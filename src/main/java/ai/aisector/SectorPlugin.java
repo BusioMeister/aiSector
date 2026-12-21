@@ -22,6 +22,12 @@ import ai.aisector.sectors.player.*;
 import ai.aisector.sectors.BorderInitListener;
 import ai.aisector.sectors.SectorManager;
 import ai.aisector.sectors.SectorStatsPublisher;
+import ai.aisector.sectors.player.GlobalPlayerManager;
+import ai.aisector.shared.net.TelemetryClient;
+import ai.aisector.shared.net.TelemetrySettings;
+import ai.aisector.shared.net.TelemetrySettings.Mode;
+import ai.aisector.shared.net.SectorNotice;
+import ai.aisector.shared.net.SectorQuery;
 import ai.aisector.sectors.WorldBorderManager;
 import ai.aisector.skills.MiningLevelManager;
 import ai.aisector.task.ActionBarTask;
@@ -63,6 +69,11 @@ public class SectorPlugin extends JavaPlugin {
 
     private SectorManager sectorManager;
     private RedisManager redisManager;
+    private ai.aisector.sectors.GlobalSpawnRepository globalSpawn;
+    private ai.aisector.shared.database.NetworkBans networkBans;
+    private ai.aisector.shared.database.PendingBackups pendingBackups;
+    private ai.aisector.shared.database.SectorTransfers seamLedger;
+    private ai.aisector.shared.database.SectorTransfers durableSeams;
     private WorldBorderManager worldBorderManager;
     private VanishManager vanishManager;
     private BukkitTask publisherTask;
@@ -71,6 +82,7 @@ public class SectorPlugin extends JavaPlugin {
     private final ai.aisector.ranking.CombatTitle combatTitle = new ai.aisector.ranking.CombatTitle(this);
     private ai.aisector.tab.NetworkTabList tabList;
     private MongoDBManager mongoDBManager;
+    private ai.aisector.guilds.GuildOperationLock guildLocks;
     private UserManager userManager;
     private volatile MySQLManager mySQLManager;
     private final Object mySQLLifecycleLock = new Object();
@@ -96,6 +108,10 @@ public class SectorPlugin extends JavaPlugin {
     private PlayerDeathListener deathListener;
     private ai.aisector.guilds.GuildTools guildTools;
     private ai.aisector.guilds.GuildIncognito guildIncognito;
+    private TelemetryClient telemetryClient;
+    private Mode sectorTransportMode = Mode.REDIS;
+    private final java.util.Map<SectorQuery.Kind, java.util.function.Consumer<String>> noticeHandlers =
+            new java.util.concurrent.ConcurrentHashMap<>();
 
     public boolean isShutdownDraining() { return shutdownCheckpoint != null && shutdownCheckpoint.draining(); }
     public void suspendCombatForShutdown() {
@@ -158,6 +174,11 @@ public class SectorPlugin extends JavaPlugin {
                 getConfig().getString("mongodb.uri", "mongodb://127.0.0.1:27017"),
                 getConfig().getString("mongodb.database", "users")
         );
+        pendingBackups = switch (getConfig().getString("backups.pending-storage", "redis")) {
+            case "mongo" -> new ai.aisector.shared.database.PendingBackups(mongoDBManager);
+            case "redis" -> null;
+            default -> throw new IllegalArgumentException("Invalid backups.pending-storage: expected redis or mongo");
+        };
         this.generatorManager = new GeneratorManager(this);
         this.cobbleXManager = new CobbleXManager(this);
 
@@ -167,11 +188,16 @@ public class SectorPlugin extends JavaPlugin {
                 getConfig().getString("redis.password", ""),
                 message -> getLogger().warning(message)
         );
+        guildLocks = new ai.aisector.guilds.GuildOperationLock(mongoDBManager, redisManager,
+                getConfig().getString("guilds.lock-storage", "redis"), getConfig().getString("this-sector-name", ""),
+                getLogger());
+        globalSpawn = new ai.aisector.sectors.GlobalSpawnRepository(mongoDBManager, redisManager,
+                getConfig().getString("global-spawn.storage", "redis"),
+                getConfig().getString("global-spawn.bootstrap-json", ""));
         sectorManager = new SectorManager(this, redisManager);
         CoreCommand core = new CoreCommand(this);
         getCommand("core").setExecutor(core);
         getCommand("core").setTabCompleter(core);
-        core.subscribe();
         worldBorderManager = new WorldBorderManager(sectorManager::isLockedSpawnBackend);
 
         userManager = new UserManager(this);
@@ -191,17 +217,6 @@ public class SectorPlugin extends JavaPlugin {
                 // The plugin may be shutting down while the initial guild cache is loading.
             }
         });
-        PacketRegistry.register(GuildTagUpdatePacket.ID, new JsonPacketCodec<>(GuildTagUpdatePacket.class));
-
-// 2) listener, który odpali applyGuildTags
-        PacketBus.register(GuildTagUpdatePacket.ID, packet -> {
-            GuildTagUpdatePacket p = (GuildTagUpdatePacket) packet;
-            Player viewer = Bukkit.getPlayer(UUID.fromString(p.viewerUuid));
-            if (viewer != null) {
-                guildTagManager.applyGuildTags(viewer, p.playerData);
-            }
-        });
-
         // Rejestracja komend
         getCommand("pastetest").setExecutor(new PasteTestCommand(this));
         getCommand("enderchest").setExecutor(new EnderchestCommand());
@@ -233,7 +248,13 @@ public class SectorPlugin extends JavaPlugin {
         getCommand("speed").setExecutor(new SpeedCommand(this));
         getCommand("heal").setExecutor(new HealCommand());
         getCommand("god").setExecutor(new GodCommand(this));
-        getCommand("wyjebane").setExecutor(new WyjebaneCommand(this, redisManager));
+        String preferenceStore = getConfig().getString("private-messages.storage", "redis");
+        var preferences = switch (preferenceStore) {
+            case "mongo" -> new ai.aisector.shared.database.PrivateMessagePreferences(mongoDBManager);
+            case "redis" -> null;
+            default -> throw new IllegalArgumentException("Invalid private-messages.storage: expected redis or mongo");
+        };
+        getCommand("wyjebane").setExecutor(new WyjebaneCommand(this, redisManager, preferences));
         getCommand("v").setExecutor(new VanishCommand(this,vanishManager));
         getCommand("spawn").setExecutor(new SpawnCommand(this));
         getCommand("drop").setExecutor(new DropCommand(this));
@@ -266,8 +287,44 @@ public class SectorPlugin extends JavaPlugin {
         getCommand("kick").setTabCompleter(new TpTabCompleter());
         String thisSectorName = getConfig().getString("this-sector-name");
         if(thisSectorName != null && !thisSectorName.isEmpty()){
-            new SectorStatsPublisher(this, redisManager, thisSectorName).runTaskTimer(this, 100L, 100L); // co 5 sekund
+            try {
+                var settings = new TelemetrySettings(getDataFolder().toPath());
+                sectorTransportMode = settings.mode();
+                if (sectorTransportMode == Mode.NETTY)
+                    seamLedger = new ai.aisector.shared.database.SectorTransfers(mongoDBManager);
+                if (getConfig().getBoolean("sector-transfers.mongo-seams", false)) {
+                    if (sectorTransportMode != Mode.NETTY) throw new IllegalStateException("Mongo seams require Netty mode");
+                    if (pendingBackups == null) throw new IllegalStateException("Mongo seams require Mongo pending backups");
+                    durableSeams = seamLedger;
+                    getLogger().info("Mongo seam transfers enabled for GameWest and GameEast.");
+                }
+                if (sectorTransportMode != Mode.REDIS) {
+                    boolean useNettyPresence = sectorTransportMode == Mode.NETTY;
+                    telemetryClient = new TelemetryClient(settings.endpoint(), settings.tls(false),
+                            snapshot -> {
+                                if (useNettyPresence) GlobalPlayerManager.updatePlayerList(snapshot.names());
+                             }, this::receiveSectorNotice, snapshot -> {
+                                 if (useNettyPresence) vanishManager.acceptNettySnapshot(snapshot);
+                             });
+                }
+                new SectorStatsPublisher(this, redisManager, thisSectorName, settings.mode(), telemetryClient, durableSeams != null)
+                        .runTaskTimer(this, 100L, 100L);
+            } catch (java.io.IOException | RuntimeException error) {
+                throw new IllegalStateException("Could not configure sector telemetry", error);
+            }
         }
+        String bansStorage = getConfig().getString("moderation.storage", "redis");
+        if ("mongo".equals(bansStorage)) {
+            if (!usesNettyForSectorData()) throw new IllegalStateException("Mongo bans require sector Netty mode");
+            networkBans = new ai.aisector.shared.database.NetworkBans(mongoDBManager);
+            networkBans.index().exceptionally(error -> {
+                getLogger().warning("Could not index network bans: " + error.getMessage());
+                return null;
+            });
+        } else if (!"redis".equals(bansStorage)) {
+            throw new IllegalArgumentException("Invalid moderation.storage: expected redis or mongo");
+        }
+        core.subscribe();
         // Rejestracja listenerów eventów Bukkit
         getServer().getPluginManager().registerEvents(new CobbleXListener(this, cobbleXManager), this);
         var guildProtection = new ai.aisector.guilds.GuildRegionListener(this);
@@ -290,7 +347,10 @@ public class SectorPlugin extends JavaPlugin {
         getServer().getPluginManager().registerEvents(new GuiClickListener(), this);
         getServer().getPluginManager().registerEvents(new StoneDropListener(this, miningLevelManager), this);
         getServer().getPluginManager().registerEvents(new DropGuiListener(this), this);
-        getServer().getPluginManager().registerEvents(new PlayerRespawnListener(this, redisManager, sectorManager), this);
+        var respawnListener = new PlayerRespawnListener(this, sectorManager);
+        getServer().getPluginManager().registerEvents(respawnListener, this);
+        if (usesNettyForSectorData())
+            onSectorNotice(SectorQuery.Kind.GLOBAL_SPAWN_CHANGED, ignored -> respawnListener.invalidateGlobalSpawn());
         getServer().getPluginManager().registerEvents(new VanishPlayerListener(this,vanishManager), this);
         deathListener = new PlayerDeathListener(this, mongoDBManager, sectorManager);
         getServer().getPluginManager().registerEvents(deathListener, this);
@@ -355,25 +415,38 @@ public class SectorPlugin extends JavaPlugin {
         }
         shutdownCheckpoint = new ShutdownCheckpoint(this);
         getServer().getPluginManager().registerEvents(shutdownCheckpoint, this);
-        redisManager.subscribe(shutdownCheckpoint, ShutdownCheckpoint.CHANNEL);
-        redisManager.subscribe(new JedisPubSub() {
-            @Override public void onMessage(String channel, String message) { guildTools.receiveWaypoint(message); }
-        }, ai.aisector.guilds.GuildTools.WAYPOINT_CHANNEL);
-
-        redisManager.subscribe(new CommandResponseListener(this, sectorManager, worldBorderManager),
+        if (usesNettyForSectorData()) {
+            onSectorNotice(SectorQuery.Kind.SHUTDOWN_ACTION, message -> shutdownCheckpoint.onMessage(ShutdownCheckpoint.CHANNEL, message));
+        } else redisManager.subscribe(shutdownCheckpoint, ShutdownCheckpoint.CHANNEL);
+        var commands = new CommandResponseListener(this, sectorManager, worldBorderManager);
+        redisManager.subscribe(commands,
                 RedisChannels.PACKET,
                 RedisChannels.packetForServer(thisSectorName),
-                RedisChannels.TP_EXECUTE_LOCAL,
-                RedisChannels.GLOBAL_WEATHER_CHANGE,
-                RedisChannels.GLOBAL_TIME_CHANGE,
-                RedisChannels.GET_LOCATION_FOR_ADMIN_TP,
-                RedisChannels.SAVE_PLAYER_DATA, ai.aisector.ranking.DeathAnnouncements.CHANNEL);
-        redisManager.subscribe(new GlobalPlayerListListener(), RedisChannels.GLOBAL_PLAYER_LIST);
-        redisManager.subscribe(new VanishUpdateListener(this, vanishManager),
-                RedisChannels.VANISH_UPDATE, "aisector:admin_chat");
-        redisManager.subscribe(new JedisPubSub() {
-            @Override
-            public void onMessage(String channel, String message) {
+                 RedisChannels.TP_EXECUTE_LOCAL);
+        if (usesNettyForSectorData()) {
+            onSectorNotice(SectorQuery.Kind.TRANSFER_SAVE, commands::onNettySaveRequest);
+            onSectorNotice(SectorQuery.Kind.ADMIN_TP_LOOKUP,
+                    message -> commands.onMessage(RedisChannels.GET_LOCATION_FOR_ADMIN_TP, message));
+            onSectorNotice(SectorQuery.Kind.WEATHER, message -> commands.onMessage(RedisChannels.GLOBAL_WEATHER_CHANGE, message));
+            onSectorNotice(SectorQuery.Kind.TIME, message -> commands.onMessage(RedisChannels.GLOBAL_TIME_CHANGE, message));
+            onSectorNotice(SectorQuery.Kind.DEATH, message -> commands.onMessage(ai.aisector.ranking.DeathAnnouncements.CHANNEL, message));
+            onSectorNotice(SectorQuery.Kind.WAYPOINT, guildTools::receiveWaypoint);
+        } else {
+            redisManager.subscribe(new JedisPubSub() {
+                @Override public void onMessage(String channel, String message) {
+                    if (ai.aisector.guilds.GuildTools.WAYPOINT_CHANNEL.equals(channel)) guildTools.receiveWaypoint(message);
+                    else commands.onMessage(channel, message);
+                }
+            }, RedisChannels.GLOBAL_WEATHER_CHANGE, RedisChannels.GLOBAL_TIME_CHANGE, RedisChannels.GET_LOCATION_FOR_ADMIN_TP,
+                    RedisChannels.SAVE_PLAYER_DATA,
+                    ai.aisector.ranking.DeathAnnouncements.CHANNEL, ai.aisector.guilds.GuildTools.WAYPOINT_CHANNEL);
+        }
+        if (sectorTransportMode != Mode.NETTY)
+            redisManager.subscribe(new GlobalPlayerListListener(), RedisChannels.GLOBAL_PLAYER_LIST);
+        var vanishUpdates = new VanishUpdateListener(this, vanishManager);
+        if (usesNettyForSectorData()) redisManager.subscribe(vanishUpdates, "aisector:admin_chat");
+        else redisManager.subscribe(vanishUpdates, RedisChannels.VANISH_UPDATE, "aisector:admin_chat");
+        registerSectorNotice(SectorQuery.Kind.GUILD_DELETED, RedisChannels.GUILD_DELETED, message -> {
                 try {
                     ai.aisector.guilds.GuildDeletionNotice invalidation =
                             ai.aisector.guilds.GuildDeletionNotice.parse(message);
@@ -393,10 +466,8 @@ public class SectorPlugin extends JavaPlugin {
                 } catch (RuntimeException exception) {
                     getLogger().warning("Ignoring invalid guild deletion message: " + exception.getMessage());
                 }
-            }
-        }, RedisChannels.GUILD_DELETED);
-        redisManager.subscribe(new JedisPubSub() {
-            @Override public void onMessage(String channel, String message) {
+        });
+        registerSectorNotice(SectorQuery.Kind.GUILD_CHANGED, ai.aisector.guilds.GuildManager.CHANGE_CHANNEL, message -> {
                 if (message == null || !message.matches("[A-Za-z0-9_-]{1,64}:[A-Z0-9]{2,5}")) return;
                 String[] payload = message.split(":", 2);
                 if (thisSectorName.equalsIgnoreCase(payload[0])) return;
@@ -405,9 +476,11 @@ public class SectorPlugin extends JavaPlugin {
                     getLogger().warning("Could not refresh guild " + tag + ": " + error.getMessage());
                     return null;
                 });
-            }
-        }, ai.aisector.guilds.GuildManager.CHANGE_CHANNEL);
-        redisManager.psubscribe(new GuiDataListener(this, sectorManager), RedisChannels.GUI_DATA_RESPONSE_PATTERN);
+        });
+        if (usesNettyForSectorData())
+            Bukkit.getScheduler().runTaskTimer(this, guildManager::reconcileMissedChanges, 600L, 600L);
+        if (!usesNettyForSectorData())
+            redisManager.psubscribe(new GuiDataListener(this, sectorManager), RedisChannels.GUI_DATA_RESPONSE_PATTERN);
 
         List<String> channels = sectorManager.getSECTORS().stream()
                 .map(sector -> "sector-border-init:" + sector.getName())
@@ -423,17 +496,23 @@ public class SectorPlugin extends JavaPlugin {
         if (thisSectorName == null || thisSectorName.isEmpty()) {
             getLogger().severe("Nie ustawiono 'this-sector-name' w config.yml!");
         } else {
-            this.publisherTask = new OnlinePlayersPublisherTask(this, redisManager, thisSectorName)
+            this.publisherTask = new OnlinePlayersPublisherTask(this, redisManager, thisSectorName, sectorTransportMode, telemetryClient)
                     .runTaskTimer(this, 0L, 100L);
             getLogger().info("Uruchomiono raportowanie graczy dla sektora: " + thisSectorName);
         }
     }
     private void registerPackets() {
-        PacketRegistry.register(1, new JsonPacketCodec<>(TpaInitiateWarmupPacket.class));
-
-        PacketBus.register(1, (TpaInitiateWarmupPacket p) -> {
+        if (!usesNettyForSectorData()) {
+            PacketRegistry.register(GuildTagUpdatePacket.ID, new JsonPacketCodec<>(GuildTagUpdatePacket.class));
+            PacketBus.register(GuildTagUpdatePacket.ID, (GuildTagUpdatePacket packet) -> {
+                Player viewer = Bukkit.getPlayer(UUID.fromString(packet.viewerUuid));
+                if (viewer != null) guildTagManager.applyGuildTags(viewer, packet.playerData);
+            });
+        }
+        registerTpaDelivery(TpaInitiateWarmupPacket.ID, new JsonPacketCodec<>(TpaInitiateWarmupPacket.class),
+                SectorQuery.Kind.TPA_WARMUP, p -> {
             Player requester = Bukkit.getPlayer(p.requesterName);
-            if (requester == null) return;
+            if (requester == null || (usesNettyForSectorData() && !requester.getUniqueId().toString().equals(p.requesterUuid))) return;
 
             JsonObject targetLocation = new JsonObject();
             targetLocation.addProperty("world", p.world);
@@ -454,15 +533,17 @@ public class SectorPlugin extends JavaPlugin {
 
         });
 
-        PacketRegistry.register(3, new JsonPacketCodec<>(AlertPacket.class));
-        PacketBus.register(3, (AlertPacket p) -> {
-            Bukkit.broadcast(LegacyComponentSerializer.legacySection().deserialize(p.message));
-        });
-        PacketRegistry.register(4, new JsonPacketCodec<>(LocalTpaTeleportPacket.class));
-        PacketBus.register(4, (LocalTpaTeleportPacket p) -> {
-
+        if (usesNettyForSectorData()) {
+            onSectorNotice(SectorQuery.Kind.ALERT, message -> BukkitTaskScheduler.execute(this, () -> broadcastAlert(message)));
+        } else {
+            PacketRegistry.register(AlertPacket.ID, new JsonPacketCodec<>(AlertPacket.class));
+            PacketBus.register(AlertPacket.ID, (AlertPacket packet) -> broadcastAlert(packet.message));
+        }
+        registerTpaDelivery(LocalTpaTeleportPacket.ID, new JsonPacketCodec<>(LocalTpaTeleportPacket.class),
+                SectorQuery.Kind.TPA_LOCAL, p -> {
             Player playerToTeleport = Bukkit.getPlayer(p.playerToTeleportName);
-            if (playerToTeleport == null) return;
+            if (playerToTeleport == null
+                    || (usesNettyForSectorData() && !playerToTeleport.getUniqueId().toString().equals(p.playerToTeleportUuid))) return;
 
             World world = Bukkit.getWorld(p.world);
             if (world == null) return;
@@ -481,6 +562,19 @@ public class SectorPlugin extends JavaPlugin {
 
     }
 
+    private <T extends ai.aisector.shared.Packet> void registerTpaDelivery(int packetId, JsonPacketCodec<T> codec,
+                                                                          SectorQuery.Kind kind, java.util.function.Consumer<T> handler) {
+        if (usesNettyForSectorData()) {
+            onSectorNotice(kind, message -> {
+                var packet = codec.decode(message);
+                if (packet != null) BukkitTaskScheduler.execute(this, () -> handler.accept(packet));
+            });
+        } else {
+            PacketRegistry.register(packetId, codec);
+            PacketBus.register(packetId, handler::accept);
+        }
+    }
+
     @Override
     public void onDisable() {
         MySQLManager mysqlToClose;
@@ -495,6 +589,7 @@ public class SectorPlugin extends JavaPlugin {
         shutdownStep("teleport warmups", ai.aisector.task.TeleportWarmupRegistry::clearAll);
         if (guildIncognito != null) shutdownStep("incognito labels", guildIncognito::close);
         if (guildTools != null) shutdownStep("guild waypoints", guildTools::close);
+        if (telemetryClient != null) shutdownStep("Netty telemetry", telemetryClient::close);
         if (sectorManager != null) shutdownStep("seam chunk tickets", sectorManager::stopWarmingGameSeam);
 
         if (this.publisherTask != null && !this.publisherTask.isCancelled()) {
@@ -630,6 +725,49 @@ public class SectorPlugin extends JavaPlugin {
     public ai.aisector.ranking.CombatTitle getCombatTitle() { return combatTitle; }
     public ai.aisector.tab.NetworkRanking getCachedRanking() { return tabList.currentRanking(); }
     public RedisManager getRedisManager() { return redisManager; }
+    public ai.aisector.guilds.GuildOperationLock getGuildLocks() { return guildLocks; }
+    public ai.aisector.shared.database.PendingBackups getPendingBackups() { return pendingBackups; }
+    public ai.aisector.shared.database.SectorTransfers getSeamLedger() { return seamLedger; }
+    public ai.aisector.shared.database.SectorTransfers getDurableSeams() { return durableSeams; }
+    public ai.aisector.sectors.GlobalSpawnRepository getGlobalSpawn() { return globalSpawn; }
+    public ai.aisector.shared.database.NetworkBans getNetworkBans() { return networkBans; }
+    public boolean usesNettyForSectorData() { return sectorTransportMode == Mode.NETTY; }
+    public void publishVanishSnapshot(ai.aisector.shared.net.VanishPresence snapshot) {
+        if (usesNettyForSectorData() && telemetryClient != null) telemetryClient.publish(snapshot);
+    }
+    public CompletableFuture<String> querySector(SectorQuery.Kind kind, String argument) {
+        return telemetryClient == null
+                ? CompletableFuture.failedFuture(new IllegalStateException("Sector Netty is not configured"))
+                : telemetryClient.query(kind, argument);
+    }
+
+    public CompletableFuture<Long> publishSectorNotice(SectorQuery.Kind kind, String legacyChannel, String message) {
+        return usesNettyForSectorData() ? querySector(kind, message).thenApply(Long::parseLong)
+                : redisManager.publishAsync(legacyChannel, message);
+    }
+
+    public void onSectorNotice(SectorQuery.Kind kind, java.util.function.Consumer<String> handler) {
+        noticeHandlers.put(kind, handler);
+    }
+
+    private void broadcastAlert(String message) {
+        Bukkit.broadcast(LegacyComponentSerializer.legacySection().deserialize(message));
+    }
+
+    private void registerSectorNotice(SectorQuery.Kind kind, String legacyChannel, java.util.function.Consumer<String> handler) {
+        if (usesNettyForSectorData()) {
+            onSectorNotice(kind, handler);
+        } else {
+            redisManager.subscribe(new JedisPubSub() {
+                @Override public void onMessage(String channel, String message) { handler.accept(message); }
+            }, legacyChannel);
+        }
+    }
+
+    private void receiveSectorNotice(SectorNotice notice) {
+        var handler = noticeHandlers.get(notice.kind());
+        if (usesNettyForSectorData() && handler != null) handler.accept(notice.payload());
+    }
     public SectorManager getSectorManager() { return sectorManager; }
     public MySQLManager getMySQLManager() {
         return mySQLManager;

@@ -192,7 +192,7 @@ public final class GuildTools implements Listener, CommandExecutor {
             return;
         }
         var loc = player.getLocation();
-        plugin.getRedisManager().publishAsync(WAYPOINT_CHANNEL, String.join("|", guild.getTag(),
+        plugin.publishSectorNotice(ai.aisector.shared.net.SectorQuery.Kind.WAYPOINT, WAYPOINT_CHANNEL, String.join("|", guild.getTag(),
                 guild.getPersistenceGeneration(), player.getUniqueId().toString(), GuildIncognito.chatIdentity(plugin, player),
                 sector, loc.getWorld().getName(), Integer.toString(loc.getBlockX()), Integer.toString(loc.getBlockY()),
                 Integer.toString(loc.getBlockZ()), Long.toString(now + WAYPOINT_MILLIS)))

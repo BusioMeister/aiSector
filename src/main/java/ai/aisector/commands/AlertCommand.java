@@ -6,6 +6,7 @@ import ai.aisector.SectorPlugin;
 import ai.aisector.database.RedisManager;
 import ai.aisector.redis.packet.RedisPacketPublisher;
 import ai.aisector.shared.RedisChannels;
+import ai.aisector.shared.net.SectorQuery;
 import ai.aisector.shared.packet.AlertPacket;
 import ai.aisector.utils.BukkitTaskScheduler;
 import org.bukkit.command.Command;
@@ -38,24 +39,25 @@ public class AlertCommand implements CommandExecutor {
             sender.sendMessage(Messages.text("alert-command.ogloszenie-moze-miec-maksymalnie-256-znakow"));
             return true;
         }
-        // The alert is delivered as the registered shared packet on the canonical packet channel.
         String formattedMessage = Messages.text("alert-command.format", message);
-        AlertPacket packet = new AlertPacket();
-        packet.message = formattedMessage;
-
-        new RedisPacketPublisher(redisManager).publishAsync(RedisChannels.PACKET, packet)
-                .whenComplete((subscribers, error) -> {
-            BukkitTaskScheduler.execute(plugin, () -> {
-                if (sender instanceof org.bukkit.entity.Player player && !player.isOnline()) return;
-                if (error != null) {
-                    sender.sendMessage(Messages.text("alert-command.nie-udalo-sie-wyslac-ogloszenia"));
-                } else if (subscribers == null || subscribers == 0) {
-                    sender.sendMessage(Messages.text("alert-command.ogloszenie-nie-dotarlo-do-zadnego-odbiorcy"));
-                } else {
-                    sender.sendMessage(Messages.text("alert-command.ogloszenie-zostalo-wyslane-do-sieci"));
-                }
-            });
-                });
+        java.util.concurrent.CompletableFuture<Long> publication;
+        if (plugin.usesNettyForSectorData()) {
+            publication = plugin.publishSectorNotice(SectorQuery.Kind.ALERT, RedisChannels.PACKET, formattedMessage);
+        } else {
+            AlertPacket packet = new AlertPacket();
+            packet.message = formattedMessage;
+            publication = new RedisPacketPublisher(redisManager).publishAsync(RedisChannels.PACKET, packet);
+        }
+        publication.whenComplete((subscribers, error) -> BukkitTaskScheduler.execute(plugin, () -> {
+            if (sender instanceof org.bukkit.entity.Player player && !player.isOnline()) return;
+            if (error != null) {
+                sender.sendMessage(Messages.text("alert-command.nie-udalo-sie-wyslac-ogloszenia"));
+            } else if (subscribers == null || subscribers == 0) {
+                sender.sendMessage(Messages.text("alert-command.ogloszenie-nie-dotarlo-do-zadnego-odbiorcy"));
+            } else {
+                sender.sendMessage(Messages.text("alert-command.ogloszenie-zostalo-wyslane-do-sieci"));
+            }
+        }));
         return true;
     }
 }

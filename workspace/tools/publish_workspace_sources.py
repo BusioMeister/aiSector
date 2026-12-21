@@ -14,7 +14,9 @@ def normalized_digest(data):
 def main():
     destination = ROOT / "aiSector/workspace"
     names = ["pom.xml", "mvnw", "mvnw.cmd", ".gitignore", "README.md", "REDIS_PROTOCOL.md",
-             "REWRITE_BACKLOG.md", "REWRITE_BASELINE.md", "REWRITE_PLAN.md", "REWRITE_RELEASE.md", "REWRITE_STATUS.md"]
+             "REWRITE_BACKLOG.md", "REWRITE_BASELINE.md", "REWRITE_PLAN.md", "REWRITE_RELEASE.md", "REWRITE_STATUS.md",
+             "LASTPLAY_MODERNIZACJA.md", "LASTPLAY_NETTY_MIGRACJA.md", "LASTPLAY.cmd",
+             "tools/runtime/lastplay_panel.html"]
     files = [ROOT / name for name in names]
     files.extend(p for p in (ROOT / ".mvn").rglob("*.properties") if p.is_file())
     files.append(ROOT / "shared/pom.xml")

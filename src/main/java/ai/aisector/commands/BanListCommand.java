@@ -33,7 +33,15 @@ public final class BanListCommand implements CommandExecutor {
             return true;
         }
         sender.sendMessage(Messages.text("ban-list-command.pobieram-aktywne-bany"));
-        plugin.getRedisManager().executeAsync(this::readBanList)
+        var lookup = plugin.getNetworkBans() == null ? plugin.getRedisManager().executeAsync(this::readBanList)
+                : plugin.getNetworkBans().list("user", MAX_DISPLAY_PER_CATEGORY + 1)
+                        .thenCombine(plugin.getNetworkBans().list("ip", MAX_DISPLAY_PER_CATEGORY + 1), (users, ips) -> {
+                            List<String> lines = new ArrayList<>();
+                            appendMongoSection(lines, users, false);
+                            appendMongoSection(lines, ips, true);
+                            return lines;
+                        });
+        lookup
                 .whenComplete((lines, error) -> BukkitTaskScheduler.execute(plugin, () -> {
                     if (sender instanceof Player player && !player.isOnline()) return;
                     if (error != null) {
@@ -44,6 +52,14 @@ public final class BanListCommand implements CommandExecutor {
                     if (lines != null) lines.forEach(sender::sendMessage);
                 }));
         return true;
+    }
+
+    private void appendMongoSection(List<String> lines, List<ai.aisector.shared.database.NetworkBans.Ban> bans, boolean ip) {
+        lines.add(ip ? "§6Aktywne bany IP:" : "§6Aktywne bany graczy:");
+        bans.stream().limit(MAX_DISPLAY_PER_CATEGORY).forEach(ban -> lines.add(Messages.text("ban-list-command.by",
+                ban.name(), ip ? " §7(IP)" : "", formatExpiration(ban.expires()), ban.reason(), ban.by())));
+        if (bans.size() > MAX_DISPLAY_PER_CATEGORY)
+            lines.add(Messages.text("ban-list-command.lista-ograniczona-do-wpisow-w-tej-kategorii", MAX_DISPLAY_PER_CATEGORY));
     }
 
     private List<String> readBanList(Jedis jedis) {

@@ -2,6 +2,9 @@ package ai.aisector.sectors;
 
 import ai.aisector.database.RedisManager;
 import ai.aisector.shared.RedisChannels;
+import ai.aisector.shared.net.SectorTelemetry;
+import ai.aisector.shared.net.TelemetryClient;
+import ai.aisector.shared.net.TelemetrySettings.Mode;
 import com.google.gson.JsonObject;
 import org.bukkit.Bukkit;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -11,15 +14,22 @@ import java.util.concurrent.atomic.AtomicLong;
 
 public class SectorStatsPublisher extends BukkitRunnable {
 
+    private final boolean durableSeams;
     private final JavaPlugin plugin;
     private final RedisManager redisManager;
     private final String sectorName;
+    private final Mode mode;
+    private final TelemetryClient telemetry;
     private final AtomicLong lastWarningNanos = new AtomicLong();
 
-    public SectorStatsPublisher(JavaPlugin plugin, RedisManager redisManager, String sectorName) {
+    public SectorStatsPublisher(JavaPlugin plugin, RedisManager redisManager, String sectorName,
+                                Mode mode, TelemetryClient telemetry, boolean durableSeams) {
         this.plugin = plugin;
+        this.durableSeams = durableSeams;
         this.redisManager = redisManager;
         this.sectorName = sectorName;
+        this.mode = mode;
+        this.telemetry = telemetry;
     }
 
     @Override
@@ -27,6 +37,10 @@ public class SectorStatsPublisher extends BukkitRunnable {
         double tps = Bukkit.getServer().getTPS()[0];
         Runtime runtime = Runtime.getRuntime();
         long usedMemory = (runtime.totalMemory() - runtime.freeMemory()) / 1_048_576L;
+        if (telemetry != null && Double.isFinite(tps) && tps >= 0) {
+            telemetry.publish(new SectorTelemetry(tps, usedMemory, durableSeams));
+        }
+        if (mode == Mode.NETTY) return;
 
         JsonObject stats = new JsonObject();
         stats.addProperty("sectorName", sectorName);

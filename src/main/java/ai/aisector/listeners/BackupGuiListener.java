@@ -170,6 +170,10 @@ public final class BackupGuiListener implements Listener {
         String adminName = admin.getName();
         String claimToken = UUID.randomUUID().toString();
         Player victim = Bukkit.getPlayer(victimId);
+        if (victim != null && plugin.getUserManager().isArriving(victim)) {
+            admin.sendMessage(Messages.text("backup-gui-listener.gracz-jest-w-trakcie-transferu-ponow-przywrocenie"));
+            return;
+        }
         Integer refund = record.get("refundableRating") instanceof Integer points && points >= 0 && points <= 50
                 ? points : null;
         if (restoreStats && (refund == null || victim == null || plugin.getUserManager().getUser(victim) == null
@@ -207,7 +211,7 @@ public final class BackupGuiListener implements Listener {
                         savePendingAfterRestore(adminUuid, adminName, claimToken, recordId, targetName, victimId, inventoryData);
                         return;
                     }
-                    if (plugin.getUserManager().isTransferPending(currentVictim)) {
+                     if (plugin.getUserManager().isTransferPending(currentVictim) || plugin.getUserManager().isArriving(currentVictim)) {
                         rollbackRestoreMarker(recordId, adminName, claimToken);
                         messageIfOnline(currentAdmin, Messages.text("backup-gui-listener.gracz-jest-w-trakcie-transferu-ponow-przywrocenie"));
                         return;
@@ -251,7 +255,10 @@ public final class BackupGuiListener implements Listener {
 
     private void savePendingAfterRestore(UUID adminUuid, String adminName, String claimToken, ObjectId recordId, String targetName,
                                          UUID victimUuid, String inventoryData) {
-        storePendingBackupIfAbsent(victimUuid, inventoryData)
+        var backups = plugin.getPendingBackups();
+        var scheduled = backups == null ? storePendingBackupIfAbsent(victimUuid, inventoryData)
+                : backups.queueMarked(recordId, victimUuid, adminName, claimToken).thenAccept(status -> requireQueued(victimUuid, status));
+        scheduled
                 .whenComplete((ignored, error) -> {
                     if (error != null) {
                         boolean pendingBackupExists = isPendingBackupExists(error);
@@ -271,41 +278,42 @@ public final class BackupGuiListener implements Listener {
 
     private void saveOfflineBackup(UUID adminUuid, String adminName, String claimToken, ObjectId recordId, String targetName,
                                    UUID victimUuid, String inventoryData) {
-        markRestoredAsync(recordId, adminName, claimToken)
-                .thenCompose(result -> {
+        var backups = plugin.getPendingBackups();
+        var scheduled = backups != null
+                ? backups.queue(recordId, victimUuid, adminName, claimToken).thenAccept(status -> requireQueued(victimUuid, status))
+                : markRestoredAsync(recordId, adminName, claimToken).thenCompose(result -> {
                     if (result == null || result.getModifiedCount() == 0) {
                         return CompletableFuture.failedFuture(
                                 new IllegalStateException("Backup was already restored"));
                     }
                     // Commit the Mongo claim before making the payload visible to the joining player.
                     return storePendingBackupIfAbsent(victimUuid, inventoryData);
-                })
-                .whenComplete((result, error) -> {
-                    if (error != null) {
-                        boolean pendingBackupExists = isPendingBackupExists(error);
-                        if (pendingBackupExists) {
-                            rollbackRestoreMarker(recordId, adminName, claimToken);
-                        }
-                        BukkitTaskScheduler.execute(plugin, () -> {
-                            Player currentAdmin = Bukkit.getPlayer(adminUuid);
-                            if (currentAdmin != null) {
-                                currentAdmin.sendMessage(pendingBackupExists
-                                        ? Messages.text("backup-gui-listener.gracz-ma-juz-oczekujacy-backup-obecny-backup")
-                                        : Messages.text("backup-gui-listener.nie-udalo-sie-zakonczyc-przywracania-backupu-sprawdz"));
-                            }
-                        });
-                        if (pendingBackupExists) {
-                            plugin.getLogger().warning("Offline backup restore found an existing pending backup for "
-                                    + recordId + "; the payload was retained and token-specific claim rollback was requested.");
-                        } else {
-                            plugin.getLogger().severe("Offline backup restore did not complete for " + recordId
-                                    + "; pending write outcome may be uncertain: " + error.getMessage());
-                        }
-                        return;
-                    }
-                    BukkitTaskScheduler.execute(plugin,
-                            () -> finishRestore(Bukkit.getPlayer(adminUuid), targetName));
-                });
+                 });
+        scheduled.whenComplete((result, error) -> {
+            if (error == null) {
+                BukkitTaskScheduler.execute(plugin, () -> finishRestore(Bukkit.getPlayer(adminUuid), targetName));
+                return;
+            }
+            boolean pendingBackupExists = isPendingBackupExists(error);
+            if (pendingBackupExists && backups == null) rollbackRestoreMarker(recordId, adminName, claimToken);
+            BukkitTaskScheduler.execute(plugin, () -> messageIfOnline(Bukkit.getPlayer(adminUuid), pendingBackupExists
+                    ? Messages.text("backup-gui-listener.gracz-ma-juz-oczekujacy-backup-obecny-backup")
+                    : Messages.text("backup-gui-listener.nie-udalo-sie-zakonczyc-przywracania-backupu-sprawdz")));
+            if (pendingBackupExists) {
+                plugin.getLogger().warning("Offline backup restore found an existing pending backup for " + recordId);
+            } else {
+                plugin.getLogger().severe("Offline backup restore did not complete for " + recordId
+                        + "; pending write outcome may be uncertain: " + error.getMessage());
+            }
+        });
+    }
+
+    private static void requireQueued(UUID victim, ai.aisector.shared.database.PendingBackups.Schedule status) {
+        switch (status) {
+            case QUEUED -> { }
+            case RECIPIENT_BUSY -> throw new PendingBackupExistsException(victim);
+            case ALREADY_USED -> throw new IllegalStateException("Backup was already restored");
+        }
     }
 
     private CompletableFuture<Void> storePendingBackupIfAbsent(UUID victimUuid, String inventoryData) {

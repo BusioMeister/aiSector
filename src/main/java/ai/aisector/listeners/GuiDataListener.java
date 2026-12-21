@@ -48,6 +48,11 @@ public class GuiDataListener extends JedisPubSub {
             return;
         }
 
+        deliver(playerUUID, null, message);
+    }
+
+    public void deliver(UUID playerUUID, Player expected, String message) {
+        if (message == null || message.length() > 65_536) return;
         final List<SectorGuiPayload> sectorsData;
         try {
             sectorsData = SectorGuiPayload.parse(message);
@@ -56,10 +61,9 @@ public class GuiDataListener extends JedisPubSub {
             return;
         }
 
-        // Używamy schedulera, bo jesteśmy w wątku Redis
         BukkitTaskScheduler.execute(plugin, () -> {
                 Player player = Bukkit.getPlayer(playerUUID);
-                if (player == null || !player.isOnline()) return;
+                if (player == null || !player.isOnline() || (expected != null && player != expected)) return;
                 try {
                     int visibleCount = Math.min(54, sectorsData.size());
                     int inventorySize = Math.max(9, (int) (Math.ceil(visibleCount / 9.0) * 9));

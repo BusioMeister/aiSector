@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="pl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LastPlay — panel offline</title>
+<style>
+    :root { color-scheme: dark; font: 16px system-ui, sans-serif; background: #10141c; color: #e8eef9; }
+    main { max-width: 46rem; margin: 3rem auto; padding: 0 1rem; }
+    p { line-height: 1.55; }
+    section { border: 1px solid #3b465b; border-radius: .75rem; padding: 1rem; margin: 1rem 0; background: #1b2230; }
+    button { font: inherit; cursor: pointer; border: 1px solid #556887; border-radius: .4rem; margin: .25rem;
+        padding: .5rem .75rem; background: #253953; color: inherit; }
+    button:disabled { opacity: .5; cursor: default; }
+    .stop { background: #4a2d37; }
+    .row { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; justify-content: space-between; }
+    .up { color: #8ce2b1; }
+    .down { color: #ffbaaa; }
+</style>
+<main>
+    <h1>LastPlay — kopia offline</h1>
+    <p>Minecraft Java 26.3: <strong>127.0.0.1:25575</strong></p>
+    <section>
+        <p>Proxy: <strong id="proxy">Sprawdzanie…</strong></p>
+        <p id="status" role="status">Łączenie z panelem…</p>
+        <button data-action="start" disabled>Włącz wszystko</button>
+        <button data-action="stop" class="stop" disabled>Wyłącz wszystko z zapisem</button>
+    </section>
+    <section id="sectors" aria-label="Sektory"></section>
+    <p>Wyłączenie sektora podczas gry zapisuje wszystkie sektory i wyłącza proxy. Pozostałe sektory
+        uruchomią się ponownie; do gry można wrócić po włączeniu brakującego sektora.</p>
+    <p>Dane i logi: <code>PANEL_RUN_DIRECTORY</code></p>
+</main>
+<script>
+    const names = ['Spawn', 'GameWest', 'GameEast'];
+    const token = 'PANEL_TOKEN';
+    const sectors = document.querySelector('#sectors');
+    const status = document.querySelector('#status');
+    const proxy = document.querySelector('#proxy');
+    for (const name of names) {
+        const row = document.createElement('div');
+        row.className = 'row';
+        row.innerHTML = `<span><strong>${name}</strong> — <span id="${name}">Sprawdzanie…</span></span>
+            <span><button data-action="start/${name}" disabled>Włącz</button>
+            <button data-action="stop/${name}" class="stop" disabled>Wyłącz</button></span>`;
+        sectors.append(row);
+    }
+
+    function show(node, running) {
+        node.textContent = running ? 'włączony' : 'wyłączony';
+        node.className = running ? 'up' : 'down';
+    }
+
+    let sending = false;
+    async function refresh() {
+        try {
+            const response = await fetch('/status', {cache: 'no-store'});
+            if (!response.ok) throw new Error();
+            const state = await response.json();
+            show(proxy, state.proxy);
+            status.textContent = state.message;
+            for (const name of names) show(document.getElementById(name), state.sectors[name]);
+            for (const button of document.querySelectorAll('button')) {
+                const [action, name] = button.dataset.action.split('/');
+                button.disabled = sending || state.busy ||
+                    (name ? state.sectors[name] === (action === 'start') : action === 'start' && state.proxy);
+            }
+        } catch {
+            status.textContent = 'Panel jest niedostępny.';
+            document.querySelectorAll('button').forEach(button => button.disabled = true);
+        }
+    }
+
+    for (const button of document.querySelectorAll('button')) {
+        button.onclick = async () => {
+            sending = true;
+            document.querySelectorAll('button').forEach(item => item.disabled = true);
+            try {
+                await fetch('/' + button.dataset.action, {method: 'POST', headers: {'X-LastPlay-Token': token}});
+            } finally {
+                sending = false;
+                await refresh();
+            }
+        };
+    }
+    refresh();
+    setInterval(refresh, 1500);
+</script>
+</html>

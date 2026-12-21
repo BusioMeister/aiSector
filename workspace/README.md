@@ -3,6 +3,24 @@
 Lokalny układ `Spawn` / `GameWest` / `GameEast`: [konfiguracja mapy i sektory](aiSector/SECTOR_LAYOUT.md).
 Opcjonalny [silnik Velocity 4.3.1 z InstantTransfer](VelocityPlugin/SEAMLESS_FORK.md) wymaga osobnego buildu.
 
+### Uruchomienie lokalnej kopii na Windows
+
+Kliknij dwukrotnie **`LASTPLAY.cmd`**. Panel otworzy się pod
+**`http://127.0.0.1:8787`**, a po uruchomieniu trzech sektorów dołącz
+z Minecraft Java 26.3 na **`127.0.0.1:25575`**. Pierwsze uruchomienie
+buduje pluginy i InstantTransfer oraz pobiera zgodne wersje Paper
+i PacketEvents. Potrzebuje Pythona 3.11+, JDK 25, Git for Windows,
+MongoDB Server i WSL Ubuntu z pakietem `redis-server` oraz przekazywaniem
+portów localhost do Windows. Opcjonalne zmienne: `LASTPLAY_JAVA_HOME`,
+`LASTPLAY_MONGOD`, `LASTPLAY_INSTANT_BUILD` (gotowy build forka).
+
+Przyciski w panelu uruchamiają sektory i wyłączają je z zapisem. Jeśli
+proxy działa, naciśnięcie „Wyłącz” przy sektorze najpierw zapisuje całą
+sieć. Pozostałe sektory wracają, a proxy uruchomi się ponownie, gdy
+wszystkie trzy będą dostępne. Światy, bazy i logi pozostają w
+`run/lastplay-offline`; pierwsze uruchomienie tworzy świeżą mapę testową.
+Kopia używa odrębnych portów `6381` i `27027` dla Redis i MongoDB.
+
 The repository contains two separately deployable plugins and a small shared protocol module:
 
 | Maven module | Runtime | Artifact |

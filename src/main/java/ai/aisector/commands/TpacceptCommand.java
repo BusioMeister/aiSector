@@ -4,7 +4,7 @@ import ai.aisector.utils.Messages;
 
 import ai.aisector.SectorPlugin;
 import ai.aisector.shared.RedisChannels;
-import ai.aisector.database.RedisManager;
+import ai.aisector.shared.net.SectorQuery;
 import ai.aisector.utils.BukkitTaskScheduler;
 import com.google.gson.JsonObject;
 import org.bukkit.Location;
@@ -15,10 +15,8 @@ import org.bukkit.entity.Player;
 
 public class TpacceptCommand implements CommandExecutor {
     private final SectorPlugin plugin;
-    private final RedisManager redisManager;
     public TpacceptCommand(SectorPlugin plugin) {
         this.plugin = plugin;
-        this.redisManager = plugin.getRedisManager();
     }
 
     @Override
@@ -44,7 +42,7 @@ public class TpacceptCommand implements CommandExecutor {
         locationJson.addProperty("pitch", loc.getPitch());
         req.add("location", locationJson);
 
-        redisManager.publishAsync(RedisChannels.TPA_ACCEPT, req.toString()).whenComplete((subscribers, error) -> {
+        plugin.publishSectorNotice(SectorQuery.Kind.TPA_ACCEPT, RedisChannels.TPA_ACCEPT, req.toString()).whenComplete((subscribers, error) -> {
             if (error != null || subscribers == null || subscribers == 0) {
                 BukkitTaskScheduler.execute(plugin, () -> {
                     if (accepter.isOnline()) accepter.sendMessage(Messages.text("tpaccept-command.nie-udalo-sie-wyslac-akceptacji-tpa-przez"));

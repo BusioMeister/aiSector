@@ -4,6 +4,8 @@ import ai.aisector.utils.Messages;
 
 import ai.aisector.SectorPlugin;
 import ai.aisector.database.RedisManager;
+import ai.aisector.shared.database.SectorTransfers;
+import ai.aisector.shared.net.SectorTransferRequest;
 import ai.aisector.guilds.Guild;
 import ai.aisector.sectors.Sector;
 import ai.aisector.sectors.SectorManager;
@@ -45,11 +47,13 @@ import java.util.concurrent.TimeUnit;
 
 public class PlayerDataListener implements Listener {
     private record JoinNetworkState(String respawnMarker, String playerData, String finalTargetData,
-                                    String forcedSector, String pendingBackup) {
+                                    String forcedSector, String pendingBackup, DurableArrival durable) {
         boolean respawning() {
             return respawnMarker != null;
         }
     }
+
+    private record DurableArrival(SectorTransfers.Transfer transfer, UUID claim, boolean recovered) {}
 
     private static final String DELETE_IF_UNCHANGED_SCRIPT = "if redis.call('get', KEYS[1]) == ARGV[1] "
             + "then return redis.call('del', KEYS[1]) else return 0 end";
@@ -119,8 +123,7 @@ public class PlayerDataListener implements Listener {
         UUID uuid = event.getConnection().getProfile().getId();
         if (uuid == null || Bukkit.isPrimaryThread()) return;
         try {
-            String target = redisManager.executeAsync(jedis -> jedis.get("player:final_teleport_target:" + uuid))
-                    .get(300, TimeUnit.MILLISECONDS);
+            String target = previewTarget(uuid).get(300, TimeUnit.MILLISECONDS);
             if (target == null || target.length() > 1024) return;
             var json = gson.fromJson(target, com.google.gson.JsonObject.class);
             if (json == null) return;
@@ -146,6 +149,22 @@ public class PlayerDataListener implements Listener {
         } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException | RuntimeException unavailable) {
             // This is an optimization only. Join will load and validate the complete transfer normally.
         }
+    }
+
+    private CompletableFuture<String> previewTarget(UUID playerUuid) {
+        var seams = plugin.getDurableSeams();
+        if (seams == null) return redisTarget(playerUuid);
+        return seams.read(playerUuid).thenCompose(transfer -> {
+            if (transfer == null || !transfer.active() || transfer.phase() == SectorTransfers.Phase.PREPARED)
+                return redisTarget(playerUuid);
+            String target = transfer.phase() == SectorTransfers.Phase.ROUTING && isDurableDestination(transfer)
+                    && transfer.payload() != null ? transfer.payload().target() : null;
+            return CompletableFuture.completedFuture(target);
+        });
+    }
+
+    private CompletableFuture<String> redisTarget(UUID playerUuid) {
+        return redisManager.executeAsync(jedis -> jedis.get("player:final_teleport_target:" + playerUuid));
     }
 
     private static boolean isSurfaceTarget(com.google.gson.JsonObject target) {
@@ -190,12 +209,34 @@ public class PlayerDataListener implements Listener {
     }
 
     private CompletableFuture<JoinNetworkState> loadNetworkState(UUID playerUuid) {
-        return redisManager.executeAsync(jedis -> {
-            var values = jedis.mget("player:is_respawning:" + playerUuid,
-                    "player:data:" + playerUuid, "player:final_teleport_target:" + playerUuid,
-                    "player:force_sector_spawn:" + playerUuid, "player:pending_backup:" + playerUuid);
-            return new JoinNetworkState(values.get(0), values.get(1), values.get(2), values.get(3), values.get(4));
+        var seams = plugin.getSeamLedger();
+        if (seams == null) return loadLegacyJoinState(playerUuid);
+        return seams.read(playerUuid).thenCompose(transfer -> {
+            if (transfer == null || !transfer.active() || transfer.phase() == SectorTransfers.Phase.PREPARED)
+                return loadLegacyJoinState(playerUuid);
+            if (plugin.getDurableSeams() == null || !isDurableDestination(transfer))
+                throw new IllegalStateException("Backend does not own active seam " + transfer.route().operation());
+            return CompletableFuture.completedFuture(new JoinNetworkState(null, null, null, null, null,
+                    new DurableArrival(transfer, null, false)));
         });
+    }
+
+    private CompletableFuture<JoinNetworkState> loadLegacyJoinState(UUID playerUuid) {
+        return redisManager.executeAsync(jedis -> {
+            var keys = new ArrayList<>(List.of("player:is_respawning:" + playerUuid, "player:data:" + playerUuid,
+                    "player:final_teleport_target:" + playerUuid, "player:force_sector_spawn:" + playerUuid));
+            boolean redisBackups = plugin.getPendingBackups() == null;
+            if (redisBackups) keys.add("player:pending_backup:" + playerUuid);
+            var values = jedis.mget(keys.toArray(String[]::new));
+            return new JoinNetworkState(values.get(0), values.get(1), values.get(2), values.get(3),
+                    redisBackups ? values.get(4) : null, null);
+        });
+    }
+
+    private boolean isDurableDestination(SectorTransfers.Transfer transfer) {
+        var route = transfer.route();
+        return SectorTransferRequest.isGameSeam(route.source(), route.destination(), route.exit())
+                && route.destination().equals(plugin.getConfig().getString("this-sector-name", ""));
     }
 
     private void configureLoadedPlayer(Player player, User user, CompletableFuture<JoinNetworkState> network) {
@@ -257,6 +298,10 @@ public class PlayerDataListener implements Listener {
     }
 
     private void applyNetworkState(Player player, JoinNetworkState state) {
+        if (state.durable() != null && state.durable().claim() == null) {
+            beginDurableArrival(player, state);
+            return;
+        }
         UUID playerUuid = player.getUniqueId();
         PreparedLanding prepared = preparedLandings.remove(playerUuid);
         RestoredTransfer restored = null;
@@ -265,7 +310,7 @@ public class PlayerDataListener implements Listener {
                 restored = loadTransferData(player, state.playerData());
             } catch (RuntimeException exception) {
                 plugin.getLogger().severe("Transfer snapshot for " + player.getName()
-                        + " could not be restored; the Redis copy was retained: " + exception.getMessage());
+                          + " could not be restored; the transfer copy was retained: " + exception.getMessage());
                 player.kickPlayer(Messages.text("player-data-listener.nie-udalo-sie-bezpiecznie-przywrocic-twoich-danych"));
                 return;
             }
@@ -338,6 +383,60 @@ public class PlayerDataListener implements Listener {
                 false, false);
     }
 
+    private void beginDurableArrival(Player player, JoinNetworkState state) {
+        var transfer = state.durable().transfer();
+        var route = transfer.route();
+        if (transfer.phase() == SectorTransfers.Phase.CLAIMED) {
+            if (!SeamSaveReceipt.loaded(player, route.operation()))
+                throw new IllegalStateException("Seam " + route.operation() + " has no confirmed local save");
+            finishJoinAt(player, new JoinNetworkState(null, null, null, null, state.pendingBackup(),
+                    new DurableArrival(transfer, transfer.destinationSession(), true)), null, null, false, false);
+            return;
+        }
+        var payload = transfer.payload();
+        if (payload == null || payload.target() == null || payload.snapshot() == null || payload.respawnMarker() != null)
+            throw new IllegalArgumentException("Invalid durable seam payload for " + route.operation());
+        var target = gson.fromJson(payload.target(), com.google.gson.JsonObject.class);
+        if (target == null || !target.has("seam") || !route.destination().equals(target.get("seam").getAsString())
+                || !validArrival(locationFromJson(payload.target())))
+            throw new IllegalArgumentException("Invalid durable seam destination for " + route.operation());
+
+        UUID claim = UUID.randomUUID();
+        var seams = plugin.getDurableSeams();
+        seams.claim(route, route.destination(), claim).whenComplete((claimed, error) -> {
+            boolean scheduled = BukkitTaskScheduler.execute(plugin, () -> {
+                if (!isCurrentSession(player) || !userManager.isArriving(player)) {
+                    if (Boolean.TRUE.equals(claimed)) releaseUnappliedSeam(seams, route, claim);
+                    return;
+                }
+                if (error != null || !Boolean.TRUE.equals(claimed)) {
+                    failDurableArrival(player, route, error);
+                    return;
+                }
+                try {
+                    applyNetworkState(player, new JoinNetworkState(null, payload.snapshot(), payload.target(), null,
+                            state.pendingBackup(), new DurableArrival(transfer, claim, false)));
+                } catch (RuntimeException applyError) {
+                    failDurableArrival(player, route, applyError);
+                }
+            });
+            if (!scheduled && Boolean.TRUE.equals(claimed)) releaseUnappliedSeam(seams, route, claim);
+        });
+    }
+
+    private void releaseUnappliedSeam(SectorTransfers seams, SectorTransfers.Route route, UUID claim) {
+        seams.releaseUnapplied(route, claim).exceptionally(error -> {
+            plugin.getLogger().warning("Could not release unapplied seam " + route.operation() + ": " + error.getMessage());
+            return false;
+        });
+    }
+
+    private void failDurableArrival(Player player, SectorTransfers.Route route, Throwable error) {
+        plugin.getLogger().severe("Could not confirm seam " + route.operation() + " for "
+                + player.getName() + (error == null ? "" : ": " + error.getMessage()));
+        player.kickPlayer(Messages.text("player-data-listener.nie-udalo-sie-bezpiecznie-wczytac-danych-sieciowych"));
+    }
+
     private boolean canLand(UUID player, Location location, boolean personalHome) {
         var guilds = plugin.getGuildManager();
         String world = location.getWorld().getName();
@@ -390,10 +489,20 @@ public class PlayerDataListener implements Listener {
                 if (user == null) throw new IllegalStateException("Profile cache disappeared during join");
                  applyPersistentData(player, user);
                  if (restored != null) restored.flight().apply(player);
-                 clearConsumedJoinKeys(player.getUniqueId(), state, consumedFinal, consumedForced).whenComplete((ignored, error) ->
-                         scheduleMainThread(() -> {
-                             if (!isCurrentSession(player)) return;
-                             if (error == null) userManager.finishArrival(player);
+                  var persisted = state.durable() == null
+                          ? clearConsumedJoinKeys(player.getUniqueId(), state, consumedFinal, consumedForced)
+                          : saveDurableArrival(player, state.durable(), restored);
+                  persisted
+                          .thenCompose(ignored -> applyQueuedBackup(player)).whenComplete((restoredBackup, error) ->
+                          scheduleMainThread(() -> {
+                              if (!isCurrentSession(player)) return;
+                              if (error == null) {
+                                  userManager.finishArrival(player);
+                                  if (state.durable() != null && restored != null)
+                                      new HotbarSlotSync(plugin).ensureSelectedSlot(player, restored.heldSlot());
+                                  if (Boolean.TRUE.equals(restoredBackup))
+                                      player.sendMessage(Messages.text("player-data-listener.twoj-ekwipunek-z-backupu-zostal-przywrocony"));
+                              }
                              else {
                                  plugin.getLogger().warning("Could not clear consumed join state for " + player.getUniqueId()
                                          + ": " + error.getMessage());
@@ -401,7 +510,8 @@ public class PlayerDataListener implements Listener {
                              }
                          }));
                 plugin.getGuildTagManager().updateTagsFor(player);
-                 if (restored != null) new HotbarSlotSync(plugin).ensureSelectedSlot(player, restored.heldSlot());
+                 if (restored != null && state.durable() == null)
+                     new HotbarSlotSync(plugin).ensureSelectedSlot(player, restored.heldSlot());
                 sendWelcomePackage(player, state.respawnMarker());
                 if (consumedForced) player.sendMessage(Messages.text("player-data-listener.zostales-przeniesiony-na-sektor", state.forcedSector()));
             };
@@ -412,6 +522,63 @@ public class PlayerDataListener implements Listener {
                         plugin.getLogger().severe("Join teleport failed; Redis state retained for " + player.getUniqueId());
                         player.kickPlayer(Messages.text("player-data-listener.nie-udalo-sie-bezpiecznie-przywrocic-lokalizacji-polacz"));
                     });
+    }
+
+    private CompletableFuture<Void> saveDurableArrival(Player player, DurableArrival arrival, RestoredTransfer restored) {
+        var route = arrival.transfer().route();
+        final java.nio.file.Path playerData;
+        try {
+            playerData = SeamSaveReceipt.playerDataPath(player.getUniqueId());
+            if (!arrival.recovered()) {
+                if (restored == null) throw new IllegalStateException("Seam inventory was not applied");
+                player.getInventory().setHeldItemSlot(restored.heldSlot());
+                SeamSaveReceipt.mark(player, route.operation());
+                player.saveData();
+            }
+        } catch (RuntimeException error) {
+            return CompletableFuture.failedFuture(error);
+        }
+        return plugin.getMongoDBManager().executeAsync(() -> SeamSaveReceipt.verify(playerData, route.operation()))
+                .thenCompose(ignored -> plugin.getDurableSeams().complete(route, arrival.claim()))
+                .thenAccept(completed -> {
+                    if (!completed) throw new IllegalStateException("Seam completion no longer owns " + route.operation());
+                });
+    }
+
+    private CompletableFuture<Boolean> applyQueuedBackup(Player player) {
+        var backups = plugin.getPendingBackups();
+        if (backups == null) return CompletableFuture.completedFuture(false);
+        return backups.claim(player.getUniqueId(), UUID.randomUUID()).thenCompose(pickup -> {
+            if (pickup == null) return CompletableFuture.completedFuture(false);
+            var result = new CompletableFuture<Boolean>();
+            boolean scheduled = BukkitTaskScheduler.execute(plugin, () -> {
+                if (!isCurrentSession(player) || !userManager.isArriving(player)) {
+                    backups.releaseUnapplied(pickup).whenComplete((ignored, error) -> {
+                        if (error == null) result.complete(false);
+                        else result.completeExceptionally(error);
+                    });
+                    return;
+                }
+                try {
+                    if (pickup.inventory() == null || pickup.inventory().length() > 1_048_576)
+                        throw new IllegalArgumentException("Invalid queued backup inventory");
+                    InventorySerializer.deserializeAndUpdateInventory(player.getInventory(), pickup.inventory());
+                    player.saveData();
+                } catch (RuntimeException error) {
+                    // A partially applied restore is never offered to another session.
+                    result.completeExceptionally(new IllegalStateException("Backup " + pickup.backup()
+                            + " needs review before retry", error));
+                    return;
+                }
+                backups.complete(pickup).whenComplete((completed, error) -> {
+                    if (error != null) result.completeExceptionally(error);
+                    else if (!completed) result.completeExceptionally(new IllegalStateException(
+                            "Backup " + pickup.backup() + " could not be marked as consumed"));
+                    else result.complete(true);
+                });
+            });
+            return scheduled ? result : backups.releaseUnapplied(pickup).thenApply(ignored -> false);
+        });
     }
 
     private CompletableFuture<Void> clearConsumedJoinKeys(UUID playerUuid, JoinNetworkState state,

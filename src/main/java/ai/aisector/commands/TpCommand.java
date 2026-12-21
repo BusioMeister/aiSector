@@ -61,7 +61,8 @@ public class TpCommand implements CommandExecutor {
         request.addProperty("targetName", targetName);
 
         sender.sendMessage(Messages.text("tp-command.przetwarzanie-prosby-o-teleportacje-do-gracza-na"));
-        plugin.getRedisManager().publishAsync(RedisChannels.ADMIN_TP_REQUEST, request.toString())
+        plugin.publishSectorNotice(ai.aisector.shared.net.SectorQuery.Kind.ADMIN_TP_REQUEST,
+                        RedisChannels.ADMIN_TP_REQUEST, request.toString())
                 .whenComplete((subscribers, error) -> BukkitTaskScheduler.execute(plugin, () -> {
                     if (!admin.isOnline()) return;
                     if (error != null || subscribers == null || subscribers == 0) {

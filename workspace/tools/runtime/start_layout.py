@@ -234,7 +234,13 @@ def main():
                 if args.instant and any("Error occurred while enabling" in log_text(name)
                                         for name in ("Spawn", "GameWest", "GameEast", "Velocity")):
                     raise RuntimeError("Plugin failed to enable in the InstantTransfer layout")
-                if redis("PUBSUB", "NUMSUB", "sector-transfer").splitlines()[-1] == "1": break
+                proxy_log = log_text("Velocity")
+                if re.search(r"Sector telemetry on .* \(NETTY\)", proxy_log):
+                    if all(f"Netty telemetry received from sector {sector}" in proxy_log
+                           for sector in ("Spawn", "GameWest", "GameEast")):
+                        break
+                elif redis("PUBSUB", "NUMSUB", "sector-transfer").splitlines()[-1] == "1":
+                    break
             time.sleep(1)
         else:
             raise RuntimeError("Startup timeout; see " + str(run))

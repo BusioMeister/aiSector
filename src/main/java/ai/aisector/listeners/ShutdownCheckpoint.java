@@ -1,6 +1,7 @@
 package ai.aisector.listeners;
 
 import ai.aisector.SectorPlugin;
+import ai.aisector.shared.net.SectorQuery;
 import ai.aisector.task.TeleportWarmupRegistry;
 import ai.aisector.utils.BukkitTaskScheduler;
 import org.bukkit.Bukkit;
@@ -59,7 +60,9 @@ public final class ShutdownCheckpoint extends JedisPubSub implements Listener {
                     }
                 }
                 case "save" -> {
-                    if (freeze(id) && !saving) {
+                    if (plugin.usesNettyForSectorData() && !id.equals(draining)) {
+                        acknowledge(id, sector, "failed");
+                    } else if (freeze(id) && !saving) {
                         saving = true;
                         prepare(id, System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(15));
                     }
@@ -112,6 +115,14 @@ public final class ShutdownCheckpoint extends JedisPubSub implements Listener {
     }
 
     private void acknowledge(UUID id, String field, String state) {
+        if (plugin.usesNettyForSectorData()) {
+            plugin.querySector(SectorQuery.Kind.SHUTDOWN_ACK, (field.startsWith("freeze:") ? "freeze:" : "save:") + id + ":" + state)
+                    .exceptionally(error -> {
+                        plugin.getLogger().warning("Could not acknowledge shutdown checkpoint " + id + ": " + error);
+                        return null;
+                    });
+            return;
+        }
         plugin.getRedisManager().executeAsync(jedis -> {
             String key = CHANNEL + ":" + id;
             jedis.hset(key, field, state);

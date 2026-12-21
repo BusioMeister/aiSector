@@ -269,3 +269,115 @@ Archiwum mapy, jeśli zostało wygenerowane lokalnym narzędziem
 podziałem. W `Spawn/world` przygotowano platformę i przycisk na gąbce przy
 `2050 127 2046`. Rozpakuj każdy świat tylko do odpowiedniego, zatrzymanego
 backendu, po sprawdzeniu backupu. Nie nadpisuj istniejących `world/` w ciemno.
+## Netty: statystyki i lista graczy
+
+Velocity i Paper czytają `sector-netty.properties` z katalogu danych
+własnego pluginu. Brak pliku oznacza `mode=redis`. W `mode=shadow` stara
+ścieżka pozostaje źródłem dla graczy, a Velocity porównuje statystyki i
+listy graczy z Netty na poziomie `DEBUG`. W `mode=netty` te dwa obszary
+korzystają wyłącznie z Netty. Ustaw ten sam tryb na proxy i wszystkich
+sektorach przy zatrzymanej kopii offline. Tryb `netty` przełącza także GUI
+sektorów, wyszukiwanie aktywnego UUID, pogodę, czas, `/core reload`,
+komunikaty śmierci, `/ppa`, `/kick`, `/alert`, invalidacje gildii, sterowanie przerwą i potwierdzenia
+bezpiecznego zatrzymania. Transport potwierdza rozesłanie zwykłych zdarzeń;
+przerwa zapisu wymaga odrębnych potwierdzeń sektorów.
+Polecenie przełączenia sektora (przejście granicy i trasy ze Spawnu) idzie
+przez Netty. Wszystkie sektory i proxy muszą mieć zgodny tryb i wersję
+pluginów. Żądanie zapisu od Velocity, odpowiedź sektora i powiadomienie
+o anulowaniu też idą przez Netty. Snapshot transferu, rezerwacja,
+warunkowe sprzątanie przy anulowaniu i nieprzeniesione usługi nadal
+wymagają Redis.
+Przy `/tpa` i `/tpaccept` żądanie oraz celowane zlecenie rozgrzewki
+także idą przez Netty; przejście na inny sektor nadal pobiera snapshot
+ze starej ścieżki. Zdalne `/tp` odczytuje pozycję z właściwego sektora
+przez jednorazowe żądanie Netty. `/s` i `/send` przyjmują żądania po
+Netty; rezerwacja celu i zapis w teleportach administracyjnych nadal
+korzystają z Redis.
+W trybie `netty` ukrycie aktywnych graczy jest odtwarzane z list
+przesyłanych przez przypisane sektory. Flaga `/v` pozostaje w profilu
+Mongo, a zewnętrzny `aisector:admin_chat` nadal działa po staremu.
+Tagi gildii w `netty` są nakładane na lokalnej tablicy wyników gracza,
+bez wysyłania pakietu przez Redis do własnego sektora.
+
+Przykład dla Velocity:
+
+```properties
+mode=shadow
+host=127.0.0.1
+port=25675
+certificate=tls/proxy.pem
+private-key=tls/proxy-key.pem
+trusted-ca=tls/offline-ca.pem
+sector.Spawn=tls/spawn.pem
+sector.GameWest=tls/gamewest.pem
+sector.GameEast=tls/gameeast.pem
+```
+
+Przykład dla Paper GameEast:
+
+```properties
+mode=shadow
+host=127.0.0.1
+port=25675
+certificate=tls/gameeast.pem
+private-key=tls/gameeast-key.pem
+trusted-ca=tls/offline-ca.pem
+```
+
+Ścieżki są względem katalogu danych pluginu. Certyfikat proxy musi mieć
+SAN zgodny z `host` klienta. Każdy backend ma osobny certyfikat, dokładnie
+ten, który wprowadzono w `sector.<nazwa>` na proxy. Klucze prywatne w PEM
+(PKCS#8) są tylko na właściwym procesie; offline i publiczna sieć używają
+oddzielnych certyfikatów. Przełączenie na `redis` cofa wybór transportu
+komunikacji po restarcie. To nie cofa ewentualnego przełączenia baz.
+
+### Ustawienia trwałe w Mongo przy testowym przełączeniu
+
+- Na wszystkich sektorach `global-spawn.storage: mongo`. Do
+  `global-spawn.bootstrap-json` wpisz wcześniej odczytany i sprawdzony JSON
+  spawnu; może zostać wstawiony tylko przy braku rekordu. Każdy sektor ma
+  mieć to samo źródło zapisu.
+- `private-messages.storage: mongo` na wszystkich sektorach korzysta z
+  `private_message_preferences`. Dokumenty mają `_id` z UUID i pola
+  `disabled` oraz opcjonalne `legacyBypass`. `/msg` i `/reply` nadal
+  nie są włączane. Przed przełączeniem istniejącej sieci przenieś wartości
+  `pm_disabled:*` i `bypass_pm:*` z autoryzowanej kopii.
+- `moderation.storage: mongo` na wszystkich sektorach i
+  `-Daisector.moderation.mongo=true` w Velocity włączają repozytorium
+  `network_bans` oraz powiadomienia po Netty. Do czasu migracji istniejących
+  banów pozostaw domyślną konfigurację. Kontrola wejścia nadal sprząta
+  snapshot transferowy w Redis w osobnej operacji.
+- `-Daisector.maintenance.mongo=true` w Velocity używa dokumentu
+  `network_settings/_id=maintenance-access` z polami `enabled` i `entries`
+  (UUID whitelisty). Przenieś istniejący stan i whitelistę przed
+  przełączeniem. Redis `maintenance_prepare` pozostaje w starym trybie;
+  w źródłach LastPlay nie ma jego konsumenta.
+- `backups.pending-storage: mongo` na wszystkich sektorach kolejkuje
+  odbiór ekwipunku w dokumencie `death_backups`. Przełączaj, gdy stara
+  kolejka `player:pending_backup:*` została rozliczona lub przeniesiona.
+  Układ nie nadpisuje starej kolejki. Przy niejednoznacznym przerwaniu
+  aplikacji rekord zachowuje pole `restore_consumer` do ręcznego
+  rozliczenia; kolejny login nie odtwarza go automatycznie.
+- `guilds.lock-storage: mongo` włącza Mongo zamiast Redis do blokowania
+  tworzenia terytorium, zmian gildii i przypisania członków. Przełącz
+  wszystkie Paper razem, gdy są zatrzymane. Blokada trzymana po awarii
+  nie wygasa automatycznie: w `guild_write_locks` pozostają klucz, właściciel
+  i czas uzyskania. Nie zwalniaj blokady, dopóki jej właściciel może
+  jeszcze zapisać dane.
+
+### Testowy trwały transfer GameWest ↔ GameEast
+
+Przy zatrzymanej kopii offline ustaw na **wszystkich Paper**
+`sector-transfers.mongo-seams: true` i `backups.pending-storage: mongo`,
+a na Velocity `-Daisector.transfer.mongo-seams=true` i
+`-Daisector.locked-spawn=Spawn`. Wszystkie pluginy muszą używać aktualnej
+wersji i trybu `netty`. Przed zmianą opróżnij lub przenieś starą kolejkę
+backupów; domyślne konfiguracje niczego nie przełączają.
+
+Nowy magazyn `sector_transfers` obejmuje samo przekroczenie granicy
+GameWest–GameEast. Śmierć, wyjście ze Spawnu i teleporty administracyjne
+nadal korzystają z obecnej ścieżki. Przy wznowieniu Velocity wybiera
+docelowy sektor aktywnego przejścia. Jeśli Paper nie potwierdzi zapisu
+identyfikatorem operacji w aktualnym pliku gracza, snapshot zostaje w
+Mongo i gracz nie dostaje go drugi raz. Przed wyłączeniem opcji trzeba
+rozliczyć wszystkie operacje `ROUTING` i `CLAIMED`.

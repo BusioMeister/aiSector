@@ -68,11 +68,12 @@ public final class KickCommand implements CommandExecutor {
         kick.addProperty("uuid", uuid.toString());
         kick.addProperty("message", kickMessage);
 
-        plugin.getRedisManager().executeAsync(jedis -> jedis.eval(
+        var delivery = plugin.usesNettyForSectorData() ? BanPersistence.notifyProxy(plugin, broadcast.toString(), kick.toString())
+                : plugin.getRedisManager().executeAsync(jedis -> jedis.eval(
                 "redis.call('publish', KEYS[1], ARGV[1]); return redis.call('publish', KEYS[2], ARGV[2])",
                 java.util.List.of(RedisChannels.BAN_BROADCAST, RedisChannels.BAN_KICK),
-                java.util.List.of(broadcast.toString(), kick.toString())))
-                .whenComplete((published, error) -> BukkitTaskScheduler.execute(plugin, () -> {
+                java.util.List.of(broadcast.toString(), kick.toString())));
+        delivery.whenComplete((published, error) -> BukkitTaskScheduler.execute(plugin, () -> {
             if (sender instanceof Player player && !player.isOnline()) return;
             if (error != null) {
                 plugin.getLogger().warning("Could not publish kick for " + uuid + ": " + error.getMessage());

@@ -2,6 +2,7 @@ package ai.aisector.sectors.player;
 
 import ai.aisector.SectorPlugin;
 import ai.aisector.shared.RedisChannels;
+import ai.aisector.shared.net.VanishPresence;
 import ai.aisector.user.PerKeyAsyncQueue;
 import ai.aisector.utils.BukkitTaskScheduler;
 import com.google.gson.JsonObject;
@@ -40,7 +41,9 @@ public class VanishManager {
         this.tagManager = new VanishTagManager(); // Inicjalizujemy tag manager
         Bukkit.getScheduler().runTaskTimer(plugin, () -> {
             reconcileLocalViews();
-            if (reconciliationTicks++ % 5 == 0) {
+            if (plugin.usesNettyForSectorData()) {
+                publishNettySnapshot();
+            } else if (reconciliationTicks++ % 5 == 0) {
                 pendingPublications.values().forEach(this::publishPending);
                 refreshSnapshot();
             }
@@ -103,6 +106,10 @@ public class VanishManager {
 
     // Nowa metoda do rozsyłania statusu po sieci
     private void broadcastVanishState(Player player, String action) {
+        if (plugin.usesNettyForSectorData()) {
+            publishNettySnapshot();
+            return;
+        }
         String playerName = player.getName();
         JsonObject data = new JsonObject();
         data.addProperty("uuid", player.getUniqueId().toString());
@@ -112,6 +119,22 @@ public class VanishManager {
         PendingVanish update = new PendingVanish(player.getUniqueId(), playerName, action, data.toString());
         pendingPublications.put(update.uuid(), update);
         publishPending(update);
+    }
+
+    private void publishNettySnapshot() {
+        var players = new java.util.HashMap<UUID, String>();
+        for (Player player : getVanishedPlayers()) {
+            if (players.size() == VanishPresence.MAX_SECTOR) break;
+            players.put(player.getUniqueId(), player.getName());
+        }
+        plugin.publishVanishSnapshot(new VanishPresence(players));
+    }
+
+    public void acceptNettySnapshot(VanishPresence snapshot) {
+        BukkitTaskScheduler.execute(plugin, () -> {
+            networkVanishes.replaceSnapshot(networkVanishes.revision(), snapshot.players(), Set.copyOf(vanishedPlayers));
+            reconcileLocalViews();
+        });
     }
 
     private void publishPending(PendingVanish update) {
@@ -193,7 +216,8 @@ public class VanishManager {
     /** Cleans only this backend's live Bukkit state; disconnect is not an unvanish transition. */
     public void handlePlayerQuit(Player player) {
         pendingPublications.remove(player.getUniqueId());
-        vanishedPlayers.remove(player.getUniqueId());
+        boolean removed = vanishedPlayers.remove(player.getUniqueId());
+        if (removed && plugin.usesNettyForSectorData()) publishNettySnapshot();
         tagManager.removeVanishedTag(player.getName());
         for (Player onlinePlayer : Bukkit.getOnlinePlayers()) {
             onlinePlayer.showPlayer(plugin, player);

@@ -3,8 +3,6 @@ package ai.aisector.commands;
 import ai.aisector.utils.Messages;
 
 import ai.aisector.SectorPlugin;
-import ai.aisector.database.RedisManager;
-import ai.aisector.shared.RedisChannels;
 import ai.aisector.listeners.GlobalSpawnData;
 import ai.aisector.task.BaseTeleportWarmupTask;
 import ai.aisector.utils.BukkitTaskScheduler;
@@ -19,11 +17,9 @@ import org.bukkit.entity.Player;
 public class SpawnCommand implements CommandExecutor {
 
     private final SectorPlugin plugin;
-    private final RedisManager redisManager;
 
     public SpawnCommand(SectorPlugin plugin) {
         this.plugin = plugin;
-        this.redisManager = plugin.getRedisManager();
     }
 
     @Override
@@ -35,7 +31,7 @@ public class SpawnCommand implements CommandExecutor {
 
         Player player = (Player) sender;
         player.sendMessage(Messages.text("spawn-command.pobieram-lokalizacje-globalnego-spawnu"));
-        redisManager.getAsync(RedisChannels.GLOBAL_SPAWN).whenComplete((spawnDataJson, error) ->
+        plugin.getGlobalSpawn().read().whenComplete((spawnDataJson, error) ->
                 BukkitTaskScheduler.execute(plugin, () -> {
                     if (!player.isOnline()) return;
                     if (error != null) {

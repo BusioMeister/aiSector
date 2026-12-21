@@ -1,9 +1,7 @@
 package ai.aisector.listeners;
 
 import ai.aisector.SectorPlugin;
-import ai.aisector.database.RedisManager;
 import ai.aisector.ranking.DeathNotice;
-import ai.aisector.shared.RedisChannels;
 import ai.aisector.sectors.SectorManager;
 import com.google.gson.JsonObject;
 import com.destroystokyo.paper.event.player.PlayerPostRespawnEvent;
@@ -26,18 +24,17 @@ import java.util.concurrent.atomic.AtomicLong;
 public class PlayerRespawnListener implements Listener {
 
     private final SectorPlugin plugin;
-    private final RedisManager redisManager;
     private final SectorManager sectorManager;
     private volatile String cachedGlobalSpawn;
     private final AtomicBoolean spawnRefreshInFlight = new AtomicBoolean();
+    private final AtomicBoolean spawnRefreshRequested = new AtomicBoolean();
     private final AtomicLong lastRefreshWarningNanos = new AtomicLong();
     private record RespawnTransfer(Player player, String sector, Location destination,
                                    Map<String, String> keys, DeathNotice notice) {}
     private final Map<UUID, RespawnTransfer> pendingRespawns = new java.util.HashMap<>();
 
-    public PlayerRespawnListener(SectorPlugin plugin, RedisManager redisManager, SectorManager sectorManager) {
+    public PlayerRespawnListener(SectorPlugin plugin, SectorManager sectorManager) {
         this.plugin = plugin;
-        this.redisManager = redisManager;
         this.sectorManager = sectorManager;
         Bukkit.getWorlds().forEach(this::enableImmediateRespawn);
         refreshGlobalSpawn();
@@ -168,7 +165,8 @@ public class PlayerRespawnListener implements Listener {
 
     private void refreshGlobalSpawn() {
         if (!spawnRefreshInFlight.compareAndSet(false, true)) return;
-        redisManager.getAsync(RedisChannels.GLOBAL_SPAWN).whenComplete((spawnData, error) -> {
+        spawnRefreshRequested.set(false);
+        plugin.getGlobalSpawn().read().whenComplete((spawnData, error) -> {
             try {
                 if (!plugin.isEnabled()) return;
                 if (error != null) {
@@ -184,7 +182,13 @@ public class PlayerRespawnListener implements Listener {
                 cachedGlobalSpawn = spawnData;
             } finally {
                 spawnRefreshInFlight.set(false);
+                if (plugin.isEnabled() && spawnRefreshRequested.get()) refreshGlobalSpawn();
             }
         });
+    }
+
+    public void invalidateGlobalSpawn() {
+        spawnRefreshRequested.set(true);
+        refreshGlobalSpawn();
     }
 }
