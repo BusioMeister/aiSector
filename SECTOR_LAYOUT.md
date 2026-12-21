@@ -437,6 +437,8 @@ java -cp aiSector/target/aiSector-2.0.0-SNAPSHOT.jar tools/runtime/InspectLastPl
 ```
 
 Brak potwierdzenia oznacza, że nie wiadomo, czy ekwipunek został
-zastosowany. Narzędzie odmawia zapisu w takim przypadku. Oczekujący
-backup z aktywnym odbiorem i blokada gildii po awarii również wymagają
-sprawdzenia zapisu przed rozliczeniem; raport ich nie modyfikuje.
+zastosowany. Narzędzie odmawia zapisu w takim przypadku. Odbiór backupu
+po awarii Paper potwierdza automatycznie przy kolejnym wejściu, ale tylko
+jeżeli odczyta z pliku gracza znacznik tego backupu i tego samego odbioru.
+Starszy lub niepotwierdzony odbiór oraz blokada gildii pozostają do
+sprawdzenia; raport ich nie modyfikuje.

@@ -46,6 +46,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 public class PlayerDataListener implements Listener {
+    private static final org.bukkit.NamespacedKey BACKUP_RECEIPT = new org.bukkit.NamespacedKey(
+            TransferSaveReceipt.NAMESPACE, TransferSaveReceipt.BACKUP_KEY);
     private record JoinNetworkState(String respawnMarker, String playerData, String finalTargetData,
                                     String forcedSector, String pendingBackup, DurableArrival durable) {
         boolean respawning() {
@@ -594,8 +596,9 @@ public class PlayerDataListener implements Listener {
                   var persisted = state.durable() == null
                           ? clearConsumedJoinKeys(player.getUniqueId(), state, consumedFinal, consumedForced)
                           : saveDurableArrival(player, state.durable(), restored);
+                  var backupSave = plugin.getPendingBackups() == null ? null : SeamSaveReceipt.playerDataPath(player.getUniqueId());
                   persisted
-                          .thenCompose(ignored -> applyQueuedBackup(player)).whenComplete((restoredBackup, error) ->
+                          .thenCompose(ignored -> applyQueuedBackup(player, backupSave)).whenComplete((restoredBackup, error) ->
                           scheduleMainThread(() -> {
                               if (!isCurrentSession(player)) return;
                               if (error == null) {
@@ -647,11 +650,11 @@ public class PlayerDataListener implements Listener {
                 });
     }
 
-    private CompletableFuture<Boolean> applyQueuedBackup(Player player) {
+    private CompletableFuture<Boolean> applyQueuedBackup(Player player, java.nio.file.Path playerData) {
         var backups = plugin.getPendingBackups();
         if (backups == null) return CompletableFuture.completedFuture(false);
         return backups.claim(player.getUniqueId(), UUID.randomUUID()).thenCompose(pickup -> {
-            if (pickup == null) return CompletableFuture.completedFuture(false);
+            if (pickup == null) return resumeSavedBackup(playerData, backups, player.getUniqueId());
             var result = new CompletableFuture<Boolean>();
             boolean scheduled = BukkitTaskScheduler.execute(plugin, () -> {
                 if (!isCurrentSession(player) || !userManager.isArriving(player)) {
@@ -665,6 +668,8 @@ public class PlayerDataListener implements Listener {
                     if (pickup.inventory() == null || pickup.inventory().length() > 1_048_576)
                         throw new IllegalArgumentException("Invalid queued backup inventory");
                     InventorySerializer.deserializeAndUpdateInventory(player.getInventory(), pickup.inventory());
+                    player.getPersistentDataContainer().set(BACKUP_RECEIPT,
+                            org.bukkit.persistence.PersistentDataType.STRING, backupReceipt(pickup));
                     player.saveData();
                 } catch (RuntimeException error) {
                     // A partially applied restore is never offered to another session.
@@ -672,7 +677,10 @@ public class PlayerDataListener implements Listener {
                             + " needs review before retry", error));
                     return;
                 }
-                backups.complete(pickup).whenComplete((completed, error) -> {
+                plugin.getMongoDBManager().executeAsync(() -> TransferSaveReceipt.matches(playerData,
+                                TransferSaveReceipt.BACKUP_KEY, backupReceipt(pickup)))
+                        .thenCompose(saved -> saved ? backups.complete(pickup) : CompletableFuture.completedFuture(false))
+                        .whenComplete((completed, error) -> {
                     if (error != null) result.completeExceptionally(error);
                     else if (!completed) result.completeExceptionally(new IllegalStateException(
                             "Backup " + pickup.backup() + " could not be marked as consumed"));
@@ -681,6 +689,26 @@ public class PlayerDataListener implements Listener {
             });
             return scheduled ? result : backups.releaseUnapplied(pickup).thenApply(ignored -> false);
         });
+    }
+
+    private CompletableFuture<Boolean> resumeSavedBackup(java.nio.file.Path playerData,
+            ai.aisector.shared.database.PendingBackups backups, UUID player) {
+        return backups.findClaimed(player).thenCompose(pickup -> {
+            if (pickup == null) return CompletableFuture.completedFuture(false);
+            try {
+                if (TransferSaveReceipt.matches(playerData, TransferSaveReceipt.BACKUP_KEY, backupReceipt(pickup)))
+                    return backups.complete(pickup);
+            } catch (java.io.UncheckedIOException error) {
+                plugin.getLogger().warning("Could not verify saved backup " + pickup.backup() + ": " + error.getMessage());
+                return CompletableFuture.completedFuture(false);
+            }
+            plugin.getLogger().warning("Backup " + pickup.backup() + " remains claimed without a verified save");
+            return CompletableFuture.completedFuture(false);
+        });
+    }
+
+    private static String backupReceipt(ai.aisector.shared.database.PendingBackups.Pickup pickup) {
+        return pickup.backup().toHexString() + ":" + pickup.consumer();
     }
 
     private CompletableFuture<Void> clearConsumedJoinKeys(UUID playerUuid, JoinNetworkState state,

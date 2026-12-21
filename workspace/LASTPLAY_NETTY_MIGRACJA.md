@@ -350,8 +350,16 @@ gildii, odtwarzanie cache i potwierdzone integracje zewnętrzne.
   właściwego sektora. Używa tej samej walidacji co Paper i warunkowego
   zapisu w Mongo. Bez potwierdzenia nie ponawia ekwipunku i nie zwalnia
   niejednoznacznych blokad gildii ani backupów.
+- Paper zapisuje identyfikator backupu i odbioru razem z ekwipunkiem.
+  Po restarcie odczytuje to potwierdzenie i zamyka dokładne oczekujące
+  żądanie Mongo bez odtwarzania przedmiotów. Odbiór bez potwierdzenia
+  pozostaje w raporcie.
+- Próba offline wykonała zapis całej sieci i zatrzymała GameWest,
+  wznowiła Spawn i GameEast, uruchomiła proxy dopiero po przywróceniu
+  GameWest i ponownie zakończyła się `SAFE_SHUTDOWN_READY`. Port
+  testowego Redis pozostał zamknięty.
 
-### Licznik migracji — 88% wykonane, 12% do zrobienia
+### Licznik migracji — 89% wykonane, 11% do zrobienia
 
 To szacunek zakresu według ważonych etapów. Wagi odzwierciedlają ryzyko
 i nakład prac; nie są pomiarem czasu ani procentem limitu sesji.
@@ -367,8 +375,8 @@ jeszcze włączone w istniejącej sieci.
 | Transfer szczegółowego stanu, respawn i odzyskiwanie | 25 | 24 | 1 |
 | Spójność gildii, blokady, cache i rozliczanie awarii | 10 | 8 | 2 |
 | Integracje zewnętrzne (`invsee`, czat admina, inicjalizacja borderów) | 5 | 0 | 5 |
-| Importy, wycięcie Jedis/Redis i pełna akceptacja kopii offline | 10 | 7 | 3 |
-| **Razem** | **100** | **88** | **12** |
+| Importy, wycięcie Jedis/Redis i pełna akceptacja kopii offline | 10 | 8 | 2 |
+| **Razem** | **100** | **89** | **11** |
 
 Bramka 100%: oba pluginy i launcher uruchamiają kopię offline bez Redis,
 gracz przechodzi scenariusze 26.3, a zapis i zatrzymanie trzech sektorów

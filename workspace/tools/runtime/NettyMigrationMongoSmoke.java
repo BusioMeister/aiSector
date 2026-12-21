@@ -133,7 +133,12 @@ class NettyMigrationMongoSmoke {
             var otherBackup = pickup.backup().equals(first) ? second : first;
             require(await(backups.queue(otherBackup, player, "Admin", "other")) == PendingBackups.Schedule.RECIPIENT_BUSY,
                     "unresolved restore blocks replacement");
-            require(await(backups.complete(pickup)), "owner commits a completed restore");
+            var interrupted = await(backups.findClaimed(player));
+            require(interrupted != null && interrupted.backup().equals(pickup.backup())
+                    && interrupted.consumer().equals(pickup.consumer()) && interrupted.inventory() == null,
+                    "recovery reads only the claim identity after restart");
+            require(await(backups.complete(interrupted)), "original consumer can be completed using a verified receipt");
+            require(await(backups.findClaimed(player)) == null, "completed backup has no interrupted claim");
             require(await(backups.queue(pickup.backup(), player, "Admin", "replayed")) == PendingBackups.Schedule.ALREADY_USED,
                     "completed restore is never queued again");
             require(await(backups.queue(otherBackup, player, "Admin", "other")) == PendingBackups.Schedule.QUEUED,

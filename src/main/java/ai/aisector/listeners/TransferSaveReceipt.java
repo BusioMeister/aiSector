@@ -11,17 +11,22 @@ import java.util.UUID;
 public final class TransferSaveReceipt {
     static final String NAMESPACE = "aisector";
     static final String KEY = "seam_save";
+    static final String BACKUP_KEY = "backup_save";
     private static final long MAX_NBT_BYTES = 16L * 1024 * 1024;
 
     private TransferSaveReceipt() {}
 
     public static void verify(Path playerData, UUID operation) {
+        if (!matches(playerData, KEY, operation.toString()))
+            throw new IllegalStateException("Paper player save lacks transfer receipt " + operation);
+    }
+
+    static boolean matches(Path playerData, String key, String receipt) {
         try {
             var nbt = BinaryTagIO.reader(MAX_NBT_BYTES).read(playerData, BinaryTagIO.Compression.GZIP);
-            if (!operation.toString().equals(nbt.getCompound("BukkitValues").getString(NAMESPACE + ":" + KEY)))
-                throw new IllegalStateException("Paper player save lacks transfer receipt " + operation);
+            return receipt.equals(nbt.getCompound("BukkitValues").getString(NAMESPACE + ":" + key));
         } catch (IOException error) {
-            throw new UncheckedIOException("Could not verify Paper player save for transfer " + operation, error);
+            throw new UncheckedIOException("Could not read the receipt from the Paper player save", error);
         }
     }
 }
