@@ -384,8 +384,29 @@ identyfikatorem operacji w aktualnym pliku gracza, snapshot zostaje w
 Mongo i gracz nie dostaje go drugi raz. Przed wyłączeniem opcji trzeba
 rozliczyć wszystkie operacje `ROUTING` i `CLAIMED`.
 
-`LASTPLAY_NO_REDIS=1` włącza ten zestaw w oddzielnej kopii opisanej
+`LASTPLAY.cmd` włącza ten zestaw w oddzielnej kopii opisanej
 w [WORKSPACE.md](WORKSPACE.md). Pluginy mają wtedy `redis.enabled: false`
 (Paper) i `-Daisector.redis.enabled=false` (Velocity), a ustawienia
 spawnu, administracja, przerwa, PM, backupy i blokady gildii używają
 MongoDB. Tryb zgodności Redis nadal jest dostępny dla starszych instalacji.
+
+### Próba importu danych Redis na kopiach
+
+Zatrzymaj sektory i proxy obsługujące kopie, zachowaj kopie baz i uruchom
+instancje Redis oraz MongoDB tylko na `127.0.0.1`, na osobnych portach
+co najmniej `30000`. Użyj danych jednego środowiska; UUID offline nie
+są odpowiednikami UUID kont Mojang. Przykład z katalogu workspace:
+
+```powershell
+.\mvnw.cmd -B -ntp -DskipTests package
+java -cp aiSector/target/aiSector-2.0.0-SNAPSHOT.jar tools/runtime/ImportLastPlayRedis.java --preview 36381 37027 lastplay_migration_rehearsal
+```
+
+Jeśli Redis kopii jest chroniony, hasło przekazuje
+`LASTPLAY_MIGRATION_REDIS_PASSWORD`. Po sprawdzeniu podsumowania można
+użyć `--apply` **na tej samej kopii**. Narzędzie przenosi globalny
+spawn, whitelistę ze stanem przerwy, preferencje PM oraz aktywne bany.
+Zapisuje wyłącznie brakujące rekordy; ponowienie rozpoznaje wpisy już
+przeniesione. Konflikt w Mongo lub aktywna kolejka snapshotów/backupów
+blokuje import. Skopiowane światy i baza Mongo są osobnym wejściem
+próby; importer nie przenosi ich ani nie zapisuje nic do Redis.

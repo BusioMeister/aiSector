@@ -329,7 +329,18 @@ gildii, odtwarzanie cache i potwierdzone integracje zewnętrzne.
   konsumenci `aisector:admin_chat`, `sector-border-init:*` i zdalnego
   `invsee` nie są potwierdzeni; potrzebne są informacje od Bifu.
 
-### Licznik migracji — 80% wykonane, 20% do zrobienia
+### Kontynuacja — domyślny launcher i próba importu
+
+- `LASTPLAY.cmd` używa bezpośrednio `run/lastplay-no-redis`, bez
+  przełącznika środowiskowego. Launcher nie ma już operacji startu,
+  zapisu, kontroli portu ani zatrzymywania Redis.
+- `tools/runtime/ImportLastPlayRedis.java` przenosi na zatrzymanych
+  kopiach globalny spawn, whitelistę ze stanem przerwy, preferencje PM
+  i aktywne bany. Podgląd nie zapisuje danych, a właściwy import nie
+  nadpisuje Mongo. Aktywne snapshoty, backupy oraz blokady trzeba
+  rozliczyć przed przełączeniem. Nie wykonano importu produkcyjnego.
+
+### Licznik migracji — 85% wykonane, 15% do zrobienia
 
 To szacunek zakresu według ważonych etapów. Wagi odzwierciedlają ryzyko
 i nakład prac; nie są pomiarem czasu ani procentem limitu sesji.
@@ -341,12 +352,12 @@ jeszcze włączone w istniejącej sieci.
 | Transport Netty, mTLS, ograniczenia i ponowne połączenie | 15 | 15 | 0 |
 | Telemetria, obecność, odczyty sektorów i checkpoint wyłączenia | 10 | 10 | 0 |
 | Komendy, zdarzenia i routing pakietów | 12 | 10 | 2 |
-| Dane trwałe: spawn, moderacja, przerwa, PM i backupy | 13 | 10 | 3 |
+| Dane trwałe: spawn, moderacja, przerwa, PM i backupy | 13 | 13 | 0 |
 | Transfer szczegółowego stanu, respawn i odzyskiwanie | 25 | 22 | 3 |
 | Spójność gildii, blokady, cache i rozliczanie awarii | 10 | 8 | 2 |
 | Integracje zewnętrzne (`invsee`, czat admina, inicjalizacja borderów) | 5 | 0 | 5 |
-| Importy, wycięcie Jedis/Redis i pełna akceptacja kopii offline | 10 | 5 | 5 |
-| **Razem** | **100** | **80** | **20** |
+| Importy, wycięcie Jedis/Redis i pełna akceptacja kopii offline | 10 | 7 | 3 |
+| **Razem** | **100** | **85** | **15** |
 
 Bramka 100%: oba pluginy i launcher uruchamiają kopię offline bez Redis,
 gracz przechodzi scenariusze 26.3, a zapis i zatrzymanie trzech sektorów
@@ -355,6 +366,6 @@ konsumenci, a oba pluginy można zbudować bez Jedis.
 
 Zabezpieczenie kopii testowej: przed przejściem w trybie Mongo Velocity
 potwierdza obsługę tego trybu na aktualnych połączeniach obu sektorów.
-Po reconnect wymaga świeżej telemetrii z nowego połączenia. Profil
-`LASTPLAY_NO_REDIS=1` nie przełącza dotychczasowej kopii. Macierz komend
-dla testu ręcznego jest w `aiSector/WORKSPACE.md`.
+Po reconnect wymaga świeżej telemetrii z nowego połączenia.
+`LASTPLAY.cmd` używa danych osobnej kopii. Macierz komend dla testu
+ręcznego jest w `aiSector/WORKSPACE.md`.

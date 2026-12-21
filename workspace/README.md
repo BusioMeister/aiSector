@@ -9,22 +9,18 @@ Kliknij dwukrotnie **`LASTPLAY.cmd`**. Panel otworzy się pod
 **`http://127.0.0.1:8787`**, a po uruchomieniu trzech sektorów dołącz
 z Minecraft Java 26.3 na **`127.0.0.1:25575`**. Pierwsze uruchomienie
 buduje pluginy i InstantTransfer oraz pobiera zgodne wersje Paper
-i PacketEvents. Potrzebuje Pythona 3.11+, JDK 25, Git for Windows,
-MongoDB Server i WSL Ubuntu z pakietem `redis-server` oraz przekazywaniem
-portów localhost do Windows. Opcjonalne zmienne: `LASTPLAY_JAVA_HOME`,
+i PacketEvents. Potrzebuje Pythona 3.11+, JDK 25, Git for Windows
+i MongoDB Server. Opcjonalne zmienne: `LASTPLAY_JAVA_HOME`,
 `LASTPLAY_MONGOD`, `LASTPLAY_INSTANT_BUILD` (gotowy build forka).
 
 Przyciski w panelu uruchamiają sektory i wyłączają je z zapisem. Jeśli
 proxy działa, naciśnięcie „Wyłącz” przy sektorze najpierw zapisuje całą
 sieć. Pozostałe sektory wracają, a proxy uruchomi się ponownie, gdy
 wszystkie trzy będą dostępne. Światy, bazy i logi pozostają w
-`run/lastplay-offline`; pierwsze uruchomienie tworzy świeżą mapę testową.
-Kopia używa odrębnych portów `6381` i `27027` dla Redis i MongoDB.
-
-Do próby Netty/Mongo bez Redis uruchom w PowerShell
-`$env:LASTPLAY_NO_REDIS = '1'`, a potem `.\LASTPLAY.cmd`. Ten profil nie
-wymaga WSL i używa osobnych światów oraz bazy MongoDB w
-`run/lastplay-no-redis`. [Macierz próby ręcznej](aiSector/WORKSPACE.md#próba-ręczna-migracji-nettymongo-na-windows).
+`run/lastplay-no-redis`; pierwsze uruchomienie tworzy świeżą mapę testową.
+Kopia używa MongoDB na `127.0.0.1:27027` oraz Netty do komunikacji.
+Istniejące `run/lastplay-offline` i `run/lastplay-mongo-test` zachowują
+swoje światy i bazy. [Macierz próby ręcznej](aiSector/WORKSPACE.md#próba-ręczna-migracji-nettymongo-na-windows).
 
 The repository contains two separately deployable plugins and a small shared protocol module:
 

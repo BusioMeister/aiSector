@@ -17,19 +17,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
 ROOT = Path(__file__).resolve().parents[2]
-NO_REDIS = os.environ.get("LASTPLAY_NO_REDIS") == "1"
-MONGO_TEST = NO_REDIS or os.environ.get("LASTPLAY_TEST_MONGO") == "1"
-RUN = ROOT / ("run/lastplay-no-redis" if NO_REDIS else "run/lastplay-mongo-test" if MONGO_TEST else "run/lastplay-offline")
+RUN = ROOT / "run/lastplay-no-redis"
 INPUT = ROOT / "run/lastplay-offline/inputs"
 SECTORS = {"Spawn": 25578, "GameWest": 25576, "GameEast": 25577}
 HOST = "127.0.0.1"
 PORT = 8787
-JOIN, TLS, REDIS, MONGO = 25575, 25675, 6381, 27027
+JOIN, TLS, MONGO = 25575, 25675, 27027
 ORIGIN = f"http://{HOST}:{PORT}"
 MONGO_URI = f"mongodb://{HOST}:{MONGO}"
 DATABASE = "lastplay_offline_panel"
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-WSL = ["wsl.exe", "-d", "Ubuntu", "--exec"]
 PROGRAM_FILES = Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
 SPAWN = json.dumps(dict(sector="Spawn", x=2050.5, y=126, z=2050.5, yaw=180, pitch=0))
 BUILD = (
@@ -87,8 +84,6 @@ class LastPlay:
     def __init__(self):
         self.lock = threading.Lock()
         self.processes = {}
-        self.redis_env = None
-        self.redis_owned = False
         self.prepared = False
         self.busy = False
         self.message = "Kopia offline jest zatrzymana."
@@ -130,11 +125,8 @@ class LastPlay:
     def prepare(self):
         if self.prepared:
             return
-        ports = (*SECTORS.values(), JOIN, TLS, MONGO) if NO_REDIS else (*SECTORS.values(), JOIN, TLS, MONGO, REDIS)
-        if any(port_open(port) for port in ports):
+        if any(port_open(port) for port in (*SECTORS.values(), JOIN, TLS, MONGO)):
             raise RuntimeError("Port kopii offline jest zajęty. Nie podłączono działających usług.")
-        if not NO_REDIS and command([*WSL, "ss", "-H", "-ltn", f"sport = :{REDIS}"]):
-            raise RuntimeError("Port Redis kopii offline jest zajęty w WSL.")
         installed_jdk = next(iter(sorted((PROGRAM_FILES / "Java").glob("jdk-25*"), reverse=True)), None)
         java_home = os.environ.get("LASTPLAY_JAVA_HOME") or installed_jdk or os.environ.get("JAVA_HOME")
         if java_home is None:
@@ -176,18 +168,9 @@ class LastPlay:
             download(INPUT / name, f"https://github.com/retrooper/packetevents/releases/download/v2.14.0/{name}", sha)
         put_once(RUN / "Proxy/forwarding.secret", secrets.token_hex(32))
         forwarding = (RUN / "Proxy/forwarding.secret").read_text().strip()
-        password = ""
-        if not NO_REDIS:
-            put_once(RUN / "redis.secret", secrets.token_hex(32))
-            password = (RUN / "redis.secret").read_text().strip()
-            self.redis_env = dict(os.environ, REDISCLI_AUTH=password,
-                                  WSLENV=":".join(filter(None, (os.environ.get("WSLENV"), "REDISCLI_AUTH/u"))))
-            (RUN / "redis").mkdir(exist_ok=True)
-            self.redis_dir = command([*WSL, "wslpath", "-a", (RUN / "redis").as_posix()])
-        for secret in ((forwarding,) if NO_REDIS else (forwarding, password)):
-            if len(secret) != 64 or any(c not in "0123456789abcdef" for c in secret):
-                raise RuntimeError("Nieprawidłowy plik sekretu kopii offline.")
-        self.configure(forwarding, password, instant, agent)
+        if len(forwarding) != 64 or any(c not in "0123456789abcdef" for c in forwarding):
+            raise RuntimeError("Nieprawidłowy plik sekretu przekazywania kopii offline.")
+        self.configure(forwarding, instant, agent)
         self.prepared = True
 
     @staticmethod
@@ -196,7 +179,7 @@ class LastPlay:
                 fork / "InstantTransfer/proxy-plugin/target/InstantTransfer-0.1.0.jar",
                 fork / "InstantTransfer/backend-agent/spigot/target/original-instanttransfer-agent-0.1.0.jar")
 
-    def configure(self, forwarding, password, instant, agent):
+    def configure(self, forwarding, instant, agent):
         certs = RUN / "certs"
         certs.mkdir(exist_ok=True)
         if not (certs / "ca.pem").exists():
@@ -233,7 +216,7 @@ class LastPlay:
                 shutil.copyfile(instant, directory / "plugins/InstantTransfer.jar")
                 events = INPUT / "packetevents-velocity-2.14.0.jar"
             else:
-                self.configure_backend(role, directory, config, forwarding, password, agent)
+                self.configure_backend(role, directory, config, forwarding, agent)
                 events = INPUT / "packetevents-spigot-2.14.0.jar"
             self.fixed_config(config / "sector-netty.properties", options)
             shutil.copyfile(events, directory / "plugins" / events.name)
@@ -244,20 +227,16 @@ class LastPlay:
         if path.read_text(encoding="utf-8") != data:
             raise RuntimeError(f"Zmieniono konfigurację zarządzaną przez panel: {path.relative_to(RUN)}")
 
-    def configure_backend(self, role, directory, config, forwarding, password, agent):
-        redis_cfg = ("redis:\n  enabled: false\n" if NO_REDIS
-                     else f'redis:\n  host: "{HOST}"\n  port: {REDIS}\n  password: "{password}"\n')
-        cfg = (f'this-sector-name: "{role}"\n{redis_cfg}'
+    def configure_backend(self, role, directory, config, forwarding, agent):
+        cfg = (f'this-sector-name: "{role}"\nredis:\n  enabled: false\n'
                f'mongodb:\n  uri: "{MONGO_URI}"\n  database: "{DATABASE}"\nglobal-spawn:\n  storage: mongo\n'
-               f"  bootstrap-json: '{SPAWN}'\nprivate-messages:\n  storage: mongo\nmoderation:\n  storage: mongo\n")
-        if MONGO_TEST:
-            cfg += "backups:\n  pending-storage: mongo\nsector-transfers:\n  mongo-seams: true\nguilds:\n  lock-storage: mongo\n"
+               f"  bootstrap-json: '{SPAWN}'\nprivate-messages:\n  storage: mongo\nmoderation:\n  storage: mongo\n"
+               "backups:\n  pending-storage: mongo\nsector-transfers:\n  mongo-seams: true\nguilds:\n  lock-storage: mongo\n")
         put_once(config / "config.yml", cfg)
         # Paper saves and reformats these files. Read only the managed endpoint settings on subsequent launches.
         self.require_lines(config / "config.yml", [
-            f'this-sector-name: "{role}"', *redis_cfg.splitlines(), f'  uri: "{MONGO_URI}"', f'  database: "{DATABASE}"'])
-        if MONGO_TEST:
-            self.require_lines(config / "config.yml", ["  pending-storage: mongo", "  mongo-seams: true", "  lock-storage: mongo"])
+            f'this-sector-name: "{role}"', "redis:", "  enabled: false", f'  uri: "{MONGO_URI}"', f'  database: "{DATABASE}"',
+            "  pending-storage: mongo", "  mongo-seams: true", "  lock-storage: mongo"])
         put_once(config / "sectors.yml", (ROOT / "aiSector/src/main/resources/sectors-locked-spawn.yml").read_text())
         put_once(directory / "config/paper-global.yml", 'proxies:\n  velocity:\n    enabled: true\n    online-mode: false\n'
                  f'    secret: "{forwarding}"\n')
@@ -278,27 +257,13 @@ class LastPlay:
         if not all(line in actual or line.replace('"', "") in actual for line in required):
             raise RuntimeError(f"Niezgodna konfiguracja kopii offline: {path.relative_to(RUN)}")
 
-    def redis(self, *args):
-        return command([*WSL, "redis-cli", "-h", HOST, "-p", str(REDIS), *args], env=self.redis_env)
-
     def dependencies(self):
-        if not NO_REDIS and not self.redis_owned:
-            if port_open(REDIS) or command([*WSL, "ss", "-H", "-ltn", f"sport = :{REDIS}"]):
-                raise RuntimeError("Port Redis kopii offline jest zajęty.")
-            (RUN / "redis").mkdir(exist_ok=True)
-            password = (RUN / "redis.secret").read_text().strip()
-            self.fixed_config(RUN / "redis/redis.conf", f"bind {HOST}\nport {REDIS}\nprotected-mode yes\n"
-                              f"requirepass {password}\nappendonly yes\n")
-            command([*WSL, "redis-server", f"{self.redis_dir}/redis.conf", "--dir", self.redis_dir, "--daemonize", "yes"])
-            self.redis_owned = True
         if not self.running("Mongo"):
             if port_open(MONGO):
                 raise RuntimeError("Port MongoDB kopii offline jest zajęty.")
             (RUN / "mongo").mkdir(exist_ok=True)
             self.start("Mongo", RUN, [self.mongo, "--bind_ip", HOST, "--port", MONGO, "--dbpath", RUN / "mongo"])
-        self.wait(lambda: port_open(MONGO) and (NO_REDIS or port_open(REDIS)), ["Mongo"], "baza kopii offline", 25)
-        if not NO_REDIS and (self.redis("PING") != "PONG" or self.redis("SETNX", "aisector:global_spawn", SPAWN) not in {"0", "1"}):
-            raise RuntimeError("Redis kopii offline nie przyjął konfiguracji.")
+        self.wait(lambda: port_open(MONGO), ["Mongo"], "baza kopii offline", 25)
 
     def start_sectors(self, sectors):
         self.prepare()
@@ -342,14 +307,9 @@ class LastPlay:
     def start_proxy(self):
         if port_open(JOIN) or port_open(TLS):
             raise RuntimeError("Port proxy lub Netty jest zajęty.")
-        redis = ["-Daisector.redis.enabled=false"] if NO_REDIS else [
-            f"-Daisector.redis.host={HOST}", f"-Daisector.redis.port={REDIS}",
-            f"-Daisector.redis.password={(RUN / 'redis.secret').read_text().strip()}"]
-        mongo_seams = ["-Daisector.transfer.mongo-seams=true"] if MONGO_TEST else []
         self.start("Proxy", RUN / "Proxy", [self.java, "-Xms128m", "-Xmx550m", "-XX:ActiveProcessorCount=2",
-                   *mongo_seams,
+                   "-Daisector.transfer.mongo-seams=true", "-Daisector.redis.enabled=false",
                    "-Dvelocity.seamlessSwitch=true", "-Dvelocity.seamlessSpawn=true", "-Daisector.localOfflineSkins=true",
-                   *redis,
                    f"-Daisector.mongodb.uri={MONGO_URI}", f"-Daisector.mongodb.database={DATABASE}",
                    "-Daisector.locked-spawn=Spawn", "-Daisector.moderation.mongo=true", "-Daisector.maintenance.mongo=true",
                    "-jar", self.proxy_jar])
@@ -385,9 +345,6 @@ class LastPlay:
             command([self.java, "-cp", ROOT / "aiSector/target/aiSector-2.0.0-SNAPSHOT.jar",
                      Path(__file__).with_name("StopOfflineMongo.java")], timeout=20)
             self.processes["Mongo"].wait(timeout=25)
-        if self.redis_owned:
-            self.redis("SHUTDOWN", "SAVE")
-            self.redis_owned = False
 
     def submit(self, action, sector=None):
         with self.lock:
@@ -421,7 +378,7 @@ class LastPlay:
 
 def main():
     if os.name != "nt":
-        raise SystemExit("Ten launcher jest przeznaczony dla Windows i WSL Ubuntu.")
+        raise SystemExit("Ten launcher jest przeznaczony dla Windows.")
     service = LastPlay()
     token = secrets.token_urlsafe(32)
     page = (Path(__file__).with_name("lastplay_panel.html")).read_text(encoding="utf-8")

@@ -29,11 +29,10 @@ Do przeglądu tej migracji pobierz gałąź `netty-migration` z obu repozytorió
 Następnie uruchom w katalogu nadrzędnym:
 
 ```powershell
-$env:LASTPLAY_NO_REDIS = '1'
 .\LASTPLAY.cmd
 ```
 
-Ta opcja tworzy oddzielną kopię w `run/lastplay-no-redis`. Uruchom
+Launcher używa oddzielnej kopii w `run/lastplay-no-redis`. Uruchom
 „Uruchom wszystko” w panelu. Kopia używa MongoDB i Netty bez Redis i WSL.
 Minecraft Java **26.3**: `127.0.0.1:25575`, panel:
 `http://127.0.0.1:8787`. Na tych samych portach może pracować tylko jedna
