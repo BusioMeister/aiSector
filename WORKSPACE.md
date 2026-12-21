@@ -29,13 +29,13 @@ Do przeglądu tej migracji pobierz gałąź `netty-migration` z obu repozytorió
 Następnie uruchom w katalogu nadrzędnym:
 
 ```powershell
-$env:LASTPLAY_TEST_MONGO = '1'
+$env:LASTPLAY_NO_REDIS = '1'
 .\LASTPLAY.cmd
 ```
 
-Ta opcja tworzy oddzielną kopię w `run/lastplay-mongo-test`, z próbą
-trwałego przejścia GameWest ↔ GameEast, backupami i blokadami gildii w
-MongoDB. Minecraft Java **26.3**: `127.0.0.1:25575`, panel:
+Ta opcja tworzy oddzielną kopię w `run/lastplay-no-redis`. Uruchom
+„Uruchom wszystko” w panelu. Kopia używa MongoDB i Netty bez Redis i WSL.
+Minecraft Java **26.3**: `127.0.0.1:25575`, panel:
 `http://127.0.0.1:8787`. Na tych samych portach może pracować tylko jedna
 kopia. Szczegóły wymagań są w odtworzonym `README.md`.
 
@@ -48,18 +48,20 @@ kopia. Szczegóły wymagań są w odtworzonym `README.md`.
    po upływie blokady przejścia. `/sektor <TwójNick>` powinien za każdym
    razem pokazać właściwy sektor; ekwipunek, zbroja, XP, aktywny slot i
    lot mają się zachować.
-3. Z drugim graczem sprawdź `/tpa <nick>` i `/tpaccept` (na jednym i na
-   różnych sektorach), zdalne `/tp <nick>` oraz `/alert test`. Ogłoszenie
-   ma dotrzeć po jednym razie; teleporty nie powinny powielać przedmiotów.
-4. Po śmierci na sektorze gry sprawdź respawn na ustawionym spawnie.
+3. Z drugim graczem sprawdź `/tpa <nick>` i `/tpaccept` (raz na tym
+   samym, raz na różnych sektorach). Na różnych sektorach wykonaj też
+   `/tp <nick>`, `/s <nick>` oraz `/send <nick> GameEast` (gdy jest na
+   GameWest). Pierwsze dwie komendy kierują do gracza, ostatnia do punktu
+   wejścia sektora. Sprawdź ekwipunek, XP i aktywny slot po każdej próbie.
+   `/alert test` ma dotrzeć do każdego dokładnie raz.
+4. Sprawdź `/spawn` z GameWest lub GameEast. Zgiń na sektorze gry i
+   naciśnij „Odrodzenie”: gracz ma trafić na ustawiony spawn z ekwipunkiem
+   po śmierci, bez przedmiotów pozostałych po dawnej wizycie na Spawnie.
    Zamknij i ponownie otwórz połączenie po normalnym przejściu granicy:
    ma wczytać się właściwy sektor i stan gracza.
 5. Zatrzymaj całość przyciskiem „Wyłącz wszystko z zapisem”. W
-   `run/lastplay-mongo-test/Proxy.log` oczekiwany jest `SAFE_SHUTDOWN_READY`.
+   `run/lastplay-no-redis/Proxy.log` oczekiwany jest `SAFE_SHUTDOWN_READY`.
    Po ponownym starcie sprawdź zapisany stan.
-
-Ten profil testuje przeniesione funkcje; nadal uruchamia odizolowany
-Redis dla pozostałych ścieżek.
 
 ## Zakres publikacji
 

@@ -21,6 +21,11 @@ wszystkie trzy będą dostępne. Światy, bazy i logi pozostają w
 `run/lastplay-offline`; pierwsze uruchomienie tworzy świeżą mapę testową.
 Kopia używa odrębnych portów `6381` i `27027` dla Redis i MongoDB.
 
+Do próby Netty/Mongo bez Redis uruchom w PowerShell
+`$env:LASTPLAY_NO_REDIS = '1'`, a potem `.\LASTPLAY.cmd`. Ten profil nie
+wymaga WSL i używa osobnych światów oraz bazy MongoDB w
+`run/lastplay-no-redis`. [Macierz próby ręcznej](aiSector/WORKSPACE.md#próba-ręczna-migracji-nettymongo-na-windows).
+
 The repository contains two separately deployable plugins and a small shared protocol module:
 
 | Maven module | Runtime | Artifact |

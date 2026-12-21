@@ -38,7 +38,8 @@ public class SectorStatsPublisher extends BukkitRunnable {
         Runtime runtime = Runtime.getRuntime();
         long usedMemory = (runtime.totalMemory() - runtime.freeMemory()) / 1_048_576L;
         if (telemetry != null && Double.isFinite(tps) && tps >= 0) {
-            telemetry.publish(new SectorTelemetry(tps, usedMemory, durableSeams));
+            telemetry.publish(new SectorTelemetry(tps, usedMemory,
+                    durableSeams ? SectorTelemetry.ALL_ROUTES : SectorTelemetry.NO_TRANSFERS));
         }
         if (mode == Mode.NETTY) return;
 

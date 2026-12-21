@@ -365,19 +365,27 @@ komunikacji po restarcie. To nie cofa ewentualnego przełączenia baz.
   i czas uzyskania. Nie zwalniaj blokady, dopóki jej właściciel może
   jeszcze zapisać dane.
 
-### Testowy trwały transfer GameWest ↔ GameEast
+### Trwałe transfery i kopia offline bez Redis
 
 Przy zatrzymanej kopii offline ustaw na **wszystkich Paper**
 `sector-transfers.mongo-seams: true` i `backups.pending-storage: mongo`,
 a na Velocity `-Daisector.transfer.mongo-seams=true` i
 `-Daisector.locked-spawn=Spawn`. Wszystkie pluginy muszą używać aktualnej
 wersji i trybu `netty`. Przed zmianą opróżnij lub przenieś starą kolejkę
-backupów; domyślne konfiguracje niczego nie przełączają.
+backupów; domyślne konfiguracje niczego nie przełączają. Wersję proxy
+i wersje Paper zmieniaj razem: nowa telemetria rozróżnia obsługę samej
+granicy od obsługi wszystkich tras.
 
-Nowy magazyn `sector_transfers` obejmuje samo przekroczenie granicy
-GameWest–GameEast. Śmierć, wyjście ze Spawnu i teleporty administracyjne
-nadal korzystają z obecnej ścieżki. Przy wznowieniu Velocity wybiera
+Magazyn `sector_transfers` obejmuje granicę GameWest–GameEast, respawn,
+przycisk wyjścia ze Spawnu, przejścia po odliczaniu i międzysektorowe
+teleporty administracyjne. Przy wznowieniu Velocity wybiera
 docelowy sektor aktywnego przejścia. Jeśli Paper nie potwierdzi zapisu
 identyfikatorem operacji w aktualnym pliku gracza, snapshot zostaje w
 Mongo i gracz nie dostaje go drugi raz. Przed wyłączeniem opcji trzeba
 rozliczyć wszystkie operacje `ROUTING` i `CLAIMED`.
+
+`LASTPLAY_NO_REDIS=1` włącza ten zestaw w oddzielnej kopii opisanej
+w [WORKSPACE.md](WORKSPACE.md). Pluginy mają wtedy `redis.enabled: false`
+(Paper) i `-Daisector.redis.enabled=false` (Velocity), a ustawienia
+spawnu, administracja, przerwa, PM, backupy i blokady gildii używają
+MongoDB. Tryb zgodności Redis nadal jest dostępny dla starszych instalacji.

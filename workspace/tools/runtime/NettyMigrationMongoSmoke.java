@@ -198,6 +198,38 @@ class NettyMigrationMongoSmoke {
             require(await(transfers.claim(recovery, "GameEast", competingArrival)), "reconnected destination claims same payload");
             require(!await(transfers.complete(recovery, arrival)), "old arrival cannot consume recovered seam");
             require(await(transfers.complete(recovery, competingArrival)), "reconnected destination completes once");
+            var spawnExit = new SectorTransfers.Route(player, UUID.randomUUID(), winner, "Spawn", "GameWest", "spawn-button");
+            require(await(transfers.prepare(spawnExit, recovery.operation(), payload)), "prepare Spawn button exit");
+            require(await(transfers.startRouting(spawnExit)), "start Spawn button exit");
+            require(await(transfers.redirectFailedLanding(spawnExit)), "no safe landing redirects the unclaimed snapshot");
+            var returning = await(transfers.read(player));
+            require(returning.route().destination().equals("Spawn") && returning.payload().snapshot().equals(payload.snapshot()),
+                    "return retains the original inventory");
+            require(!await(transfers.claim(spawnExit, "GameWest", arrival)), "discarded game route cannot consume snapshot");
+            require(!await(transfers.cancelFailedRoute(returning.route())), "return cannot discard the player's saved inventory");
+            require(await(transfers.claim(returning.route(), "Spawn", arrival)), "Spawn claims the return");
+            require(await(transfers.complete(returning.route(), arrival)), "Spawn completes the return");
+            var respawn = new SectorTransfers.Route(player, UUID.randomUUID(), winner, "GameWest", "Spawn", "respawn");
+            var respawnPayload = new SectorTransfers.Payload("post-death-inventory", "spawn-coordinates", "true");
+            require(await(transfers.prepare(respawn, spawnExit.operation(), respawnPayload)), "queue durable respawn");
+            require(await(transfers.startRouting(respawn)), "route durable respawn");
+            require(!await(transfers.claim(respawn, "GameEast", arrival)), "respawn only reaches the staged Spawn");
+            require(await(transfers.claim(respawn, "Spawn", arrival)), "Spawn claims the post-death inventory");
+            require(await(transfers.read(player)).payload().equals(respawnPayload), "death marker and new inventory arrive together");
+            require(await(transfers.complete(respawn, arrival)), "durable respawn completes");
+
+            var admin = new SectorTransfers.Route(player, UUID.randomUUID(), winner, "GameWest", "GameEast", "admin-tp");
+            require(await(transfers.prepare(admin, respawn.operation(), new SectorTransfers.Payload(null, "target", null))),
+                    "reserve admin transfer before source saves");
+            require(!await(transfers.startRouting(admin)), "cannot route unfilled reservation");
+            require(!await(transfers.attachAdminSnapshot(admin, "inventory", "other-target")), "cannot change reserved target");
+            require(await(transfers.attachAdminSnapshot(admin, "inventory", "target")), "source attaches a snapshot");
+            require(!await(transfers.attachAdminSnapshot(admin, "new-inventory", "target")), "duplicate save cannot replace snapshot");
+            require(await(transfers.startRouting(admin)), "route now has a snapshot");
+            require(await(transfers.claim(admin, "GameEast", arrival)), "destination claims admin snapshot");
+            require(await(transfers.read(player)).payload().equals(new SectorTransfers.Payload("inventory", "target", null)),
+                    "destination receives only the original saved snapshot");
+            require(await(transfers.complete(admin, arrival)), "admin transfer completes");
         }
     }
 

@@ -182,7 +182,7 @@ public class SectorPlugin extends JavaPlugin {
         this.generatorManager = new GeneratorManager(this);
         this.cobbleXManager = new CobbleXManager(this);
 
-        redisManager = new RedisManager(
+        if (getConfig().getBoolean("redis.enabled", true)) redisManager = new RedisManager(
                 getConfig().getString("redis.host", "127.0.0.1"),
                 getConfig().getInt("redis.port", 6379),
                 getConfig().getString("redis.password", ""),
@@ -286,6 +286,8 @@ public class SectorPlugin extends JavaPlugin {
         getCommand("unban").setTabCompleter(new TpTabCompleter());
         getCommand("kick").setTabCompleter(new TpTabCompleter());
         String thisSectorName = getConfig().getString("this-sector-name");
+        if (redisManager == null && (thisSectorName == null || thisSectorName.isBlank()))
+            throw new IllegalStateException("Running without Redis requires a configured sector name");
         if(thisSectorName != null && !thisSectorName.isEmpty()){
             try {
                 var settings = new TelemetrySettings(getDataFolder().toPath());
@@ -296,8 +298,14 @@ public class SectorPlugin extends JavaPlugin {
                     if (sectorTransportMode != Mode.NETTY) throw new IllegalStateException("Mongo seams require Netty mode");
                     if (pendingBackups == null) throw new IllegalStateException("Mongo seams require Mongo pending backups");
                     durableSeams = seamLedger;
-                    getLogger().info("Mongo seam transfers enabled for GameWest and GameEast.");
+                    getLogger().info("Mongo durable sector transfers enabled.");
                 }
+                if (redisManager == null && (durableSeams == null
+                        || !"mongo".equals(getConfig().getString("global-spawn.storage"))
+                        || !"mongo".equals(getConfig().getString("guilds.lock-storage"))
+                        || !"mongo".equals(getConfig().getString("private-messages.storage"))
+                        || !"mongo".equals(getConfig().getString("moderation.storage"))))
+                    throw new IllegalStateException("Running without Redis requires Netty, durable transfers and all Mongo stores");
                 if (sectorTransportMode != Mode.REDIS) {
                     boolean useNettyPresence = sectorTransportMode == Mode.NETTY;
                     telemetryClient = new TelemetryClient(settings.endpoint(), settings.tls(false),
@@ -419,11 +427,12 @@ public class SectorPlugin extends JavaPlugin {
             onSectorNotice(SectorQuery.Kind.SHUTDOWN_ACTION, message -> shutdownCheckpoint.onMessage(ShutdownCheckpoint.CHANNEL, message));
         } else redisManager.subscribe(shutdownCheckpoint, ShutdownCheckpoint.CHANNEL);
         var commands = new CommandResponseListener(this, sectorManager, worldBorderManager);
-        redisManager.subscribe(commands,
+        if (redisManager != null) redisManager.subscribe(commands,
                 RedisChannels.PACKET,
                 RedisChannels.packetForServer(thisSectorName),
                  RedisChannels.TP_EXECUTE_LOCAL);
         if (usesNettyForSectorData()) {
+            if (durableSeams != null) onSectorNotice(SectorQuery.Kind.DURABLE_ADMIN_SAVE, sectorManager::acceptDurableAdminSave);
             onSectorNotice(SectorQuery.Kind.TRANSFER_SAVE, commands::onNettySaveRequest);
             onSectorNotice(SectorQuery.Kind.ADMIN_TP_LOOKUP,
                     message -> commands.onMessage(RedisChannels.GET_LOCATION_FOR_ADMIN_TP, message));
@@ -444,7 +453,9 @@ public class SectorPlugin extends JavaPlugin {
         if (sectorTransportMode != Mode.NETTY)
             redisManager.subscribe(new GlobalPlayerListListener(), RedisChannels.GLOBAL_PLAYER_LIST);
         var vanishUpdates = new VanishUpdateListener(this, vanishManager);
-        if (usesNettyForSectorData()) redisManager.subscribe(vanishUpdates, "aisector:admin_chat");
+        if (redisManager == null) {
+            getLogger().info("Redis disabled; legacy external channels are not subscribed.");
+        } else if (usesNettyForSectorData()) redisManager.subscribe(vanishUpdates, "aisector:admin_chat");
         else redisManager.subscribe(vanishUpdates, RedisChannels.VANISH_UPDATE, "aisector:admin_chat");
         registerSectorNotice(SectorQuery.Kind.GUILD_DELETED, RedisChannels.GUILD_DELETED, message -> {
                 try {
@@ -485,7 +496,7 @@ public class SectorPlugin extends JavaPlugin {
         List<String> channels = sectorManager.getSECTORS().stream()
                 .map(sector -> "sector-border-init:" + sector.getName())
                 .collect(Collectors.toList());
-        if (!channels.isEmpty()) {
+        if (redisManager != null && !channels.isEmpty()) {
             redisManager.subscribe(new BorderInitListener(sectorManager, this, worldBorderManager),
                     channels.toArray(new String[0]));
         }

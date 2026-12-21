@@ -142,7 +142,7 @@ public class PlayerRespawnListener implements Listener {
         try {
             // Capture the new, post-death inventory, never the old inventory cached on Spawn.
             String snapshot = plugin.getUserManager().serializePlayerDataForTransfer(player, transfer.destination());
-            sectorManager.transferPlayerAsync(player, transfer.sector(), snapshot, transfer.keys()).whenComplete((ignored, error) -> {
+            sectorManager.transferAfterRespawn(player, transfer.sector(), snapshot, transfer.keys()).whenComplete((ignored, error) -> {
                 if (error != null) ai.aisector.utils.BukkitTaskScheduler.execute(plugin, () -> showLocalNotice(player, transfer.notice()));
             });
         } catch (RuntimeException error) {

@@ -253,6 +253,8 @@ public class SectorManager {
             return CompletableFuture.failedFuture(new IllegalStateException("Player is not on locked spawn"));
         var exit = chooseSpawnExit();
         var snapshot = plugin.getUserManager().serializePlayerDataForTransfer(player, player.getLocation());
+        if (plugin.getDurableSeams() != null)
+            return transferDurable(player, exit.sector(), snapshot, null, exit.targetJson(), "spawn-button", null);
         return transferPlayerAsync(player, exit.sector(), snapshot,
                  Map.of("player:final_teleport_target:" + player.getUniqueId(), exit.targetJson()), 60, "spawn-button", null);
     }
@@ -283,21 +285,35 @@ public class SectorManager {
                 .append("yaw", arrival.getYaw()).append("pitch", arrival.getPitch())
                  .append("seam", destination.getName()).toJson();
         if (plugin.getDurableSeams() != null) {
-            return transferDurableSeam(player, destination, playerData, move, target);
+            return transferDurable(player, destination.getName(), playerData, move, target, "-", null);
         }
         return transferPlayerAsync(player, destination.getName(), playerData,
                  Map.of("player:final_teleport_target:" + player.getUniqueId(), target), 60, null, move);
     }
 
-    private CompletableFuture<Void> transferDurableSeam(Player player, Sector destination, String snapshot,
-                                                        org.bukkit.event.player.PlayerMoveEvent move, String target) {
+    public CompletableFuture<Void> transferAfterRespawn(Player player, String destination, String snapshot,
+                                                        Map<String, String> transferKeys) {
+        String source = plugin.getConfig().getString("this-sector-name", "");
+        if (plugin.getDurableSeams() == null
+                || !SectorTransferRequest.isRespawnRoute(source, destination, SectorTransferRequest.RESPAWN))
+            return transferPlayerAsync(player, destination, snapshot, transferKeys);
+        UUID uuid = player.getUniqueId();
+        return transferDurable(player, destination, snapshot, null, transferKeys.get("player:final_teleport_target:" + uuid),
+                SectorTransferRequest.RESPAWN, transferKeys.get("player:is_respawning:" + uuid));
+    }
+
+    private CompletableFuture<Void> transferDurable(Player player, String destination, String snapshot,
+                                                    org.bukkit.event.player.PlayerMoveEvent move, String target,
+                                                    String kind, String respawnMarker) {
         var transfers = plugin.getDurableSeams();
         String source = plugin.getConfig().getString("this-sector-name", "");
-        if (isLockedSpawnBackend() || !SectorTransferRequest.isGameSeam(source, destination.getName(), "-")
-                || snapshot == null || snapshot.isEmpty())
-            return CompletableFuture.failedFuture(new IllegalArgumentException("Invalid durable seam"));
-        var payload = new SectorTransfers.Payload(snapshot, target, null);
-        var request = new SectorTransferRequest(player.getUniqueId(), destination.getName(), "-", UUID.randomUUID());
+        if (isLockedSpawnBackend() != SectorTransferRequest.isSpawnExit(kind)
+                || !SectorTransferRequest.isDurableRoute(source, destination, kind)
+                || snapshot == null || snapshot.isEmpty() || target == null
+                || (SectorTransferRequest.RESPAWN.equals(kind) != (respawnMarker != null)))
+            return CompletableFuture.failedFuture(new IllegalArgumentException("Invalid durable transfer"));
+        var payload = new SectorTransfers.Payload(snapshot, target, respawnMarker);
+        var request = new SectorTransferRequest(player.getUniqueId(), destination, kind, UUID.randomUUID());
         var dispatch = plugin.getUserManager().prepareTransferProfileAsync(player, move, request.operation())
                 .thenCompose(ignored -> plugin.querySector(SectorQuery.Kind.TRANSFER_SESSION, request.player().toString())
                         .thenApply(UUID::fromString)
@@ -361,9 +377,77 @@ public class SectorManager {
         BukkitTaskScheduler.execute(plugin, () -> plugin.getUserManager().abortSectorTransfer(player, operation));
     }
 
+    public void acceptDurableAdminSave(String message) {
+        var request = SectorTransferRequest.parse(message);
+        var transfers = plugin.getDurableSeams();
+        if (transfers == null || !SectorTransferRequest.isAdminKind(request.exit())) return;
+        transfers.read(request.player()).thenAccept(transfer -> {
+            if (transfer == null || transfer.phase() != SectorTransfers.Phase.PREPARED || transfer.payload() == null
+                    || transfer.payload().snapshot() != null) return;
+            var route = transfer.route();
+            if (!route.operation().equals(request.operation()) || !route.destination().equals(request.destination())
+                    || !route.exit().equals(request.exit())
+                    || !route.source().equals(plugin.getConfig().getString("this-sector-name", ""))) return;
+            BukkitTaskScheduler.execute(plugin, () -> saveDurableAdminTransfer(transfers, request, route, transfer.payload().target()));
+        }).exceptionally(error -> {
+            plugin.getLogger().warning("Could not read administrative transfer " + request.operation() + ": " + error.getMessage());
+            return null;
+        });
+    }
+
+    private void saveDurableAdminTransfer(SectorTransfers transfers, SectorTransferRequest request, SectorTransfers.Route route,
+                                          String target) {
+        Player player = Bukkit.getPlayer(route.player());
+        var users = plugin.getUserManager();
+        if (player == null || !player.isOnline() || users.isArriving(player) || users.isTransferPending(player)
+                || (isLockedSpawnBackend() && !SectorTransferRequest.ADMIN_SUMMON.equals(route.exit())
+                && !(SectorTransferRequest.ADMIN_TP.equals(route.exit()) && player.isOp()))) return;
+
+        final String snapshot;
+        try {
+            snapshot = users.serializePlayerDataForTransfer(player, player.getLocation());
+        } catch (RuntimeException error) {
+            plugin.getLogger().warning("Could not take administrative transfer snapshot " + route.operation() + ": " + error.getMessage());
+            return;
+        }
+        users.prepareTransferProfileAsync(player, null, route.operation())
+                .thenCompose(ignored -> transfers.attachAdminSnapshot(route, snapshot, target))
+                .thenCompose(saved -> {
+                    if (!saved || !users.isTransferPending(player))
+                        return CompletableFuture.failedFuture(new IllegalStateException("Administrative transfer is no longer pending"));
+                    return plugin.querySector(SectorQuery.Kind.DURABLE_SEAM, request.encode());
+                })
+                .thenAccept(reply -> {
+                    if (!"dispatched".equals(reply)) throw new IllegalStateException("Proxy refused the administrative transfer");
+                })
+                .whenComplete((ignored, error) -> {
+                    if (error == null) return;
+                    plugin.getLogger().warning("Could not dispatch administrative transfer " + route.operation() + ": " + error.getMessage());
+                    transfers.cancelPrepared(route).thenCompose(cancelled -> cancelled ? CompletableFuture.completedFuture(true)
+                            : transfers.read(route.player()).thenApply(current -> current == null
+                                    || (current.route().operation().equals(route.operation())
+                                    && current.phase() == SectorTransfers.Phase.CANCELLED)))
+                            .thenAccept(released -> {
+                                if (released) releaseDurableSource(player, route.operation());
+                            }).exceptionally(cleanupError -> {
+                                plugin.getLogger().warning("Unresolved administrative transfer " + route.operation()
+                                        + ": " + cleanupError.getMessage());
+                                return null;
+                            });
+                });
+    }
+
     public CompletableFuture<Void> transferPlayerAsync(Player player, String sectorId, String playerData,
                                                        Map<String, String> transferKeys) {
         return transferPlayerAsync(player, sectorId, playerData, transferKeys, 60);
+    }
+
+    public CompletableFuture<Void> transferToCoordinates(Player player, String destination, String snapshot, String target) {
+        String source = plugin.getConfig().getString("this-sector-name", "");
+        if (plugin.getDurableSeams() != null && !isLockedSpawnBackend()
+                && SectorTransferRequest.isDurableWarmup(source, destination, SectorTransferRequest.WARMUP))
+            return transferDurable(player, destination, snapshot, null, target, SectorTransferRequest.WARMUP, null);
+        return transferPlayerAsync(player, destination, snapshot, Map.of("player:final_teleport_target:" + player.getUniqueId(), target));
     }
 
     public CompletableFuture<Void> transferPlayerAsync(Player player, String sectorId, String playerData,
@@ -385,6 +469,10 @@ public class SectorManager {
             }
             spawnExit = "spawn-warmup";
         }
+        String source = plugin.getConfig().getString("this-sector-name", "");
+        String route = spawnExit == null ? SectorTransferRequest.WARMUP : spawnExit;
+        if (plugin.getDurableSeams() != null && SectorTransferRequest.isDurableWarmup(source, sectorId, route))
+            return transferDurable(player, sectorId, playerData, null, target, route, null);
         return transferPlayerAsync(player, sectorId, playerData, Map.of(key, target), ttlSeconds, spawnExit, null);
     }
 
@@ -399,12 +487,14 @@ public class SectorManager {
 
     private CompletableFuture<Void> transferPlayerAsync(Player player, String sectorId, String playerData,
                                                          Map<String, String> transferKeys, int ttlSeconds, String spawnExit,
-                                                        org.bukkit.event.player.PlayerMoveEvent initialSeamMove) {
+                                                         org.bukkit.event.player.PlayerMoveEvent initialSeamMove) {
         Objects.requireNonNull(player, "player");
         if (isLockedSpawnBackend() && spawnExit == null) {
             player.sendMessage(Messages.text("sector-manager.uzyj-przycisku-domu-bazy-gildii-albo-zaakceptowanego"));
             return CompletableFuture.failedFuture(new IllegalStateException("Missing authorized Spawn exit route"));
         }
+        if (redisManager == null)
+            return CompletableFuture.failedFuture(new IllegalStateException("This legacy route is unavailable without Redis"));
         if (sectorId == null || !sectorId.matches("[A-Za-z0-9_-]{1,64}")) {
             return CompletableFuture.failedFuture(new IllegalArgumentException("Invalid sector name"));
         }

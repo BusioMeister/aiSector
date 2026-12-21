@@ -110,15 +110,21 @@ class TelemetryTransportTest {
         try (var server = server(new InetSocketAddress("127.0.0.1", 0), readings)) {
             try (var client = new TelemetryClient(destination(server), clientTls(backend), ignored -> {})) {
                 assertNotNull(publishUntilReceived(client, readings, 5_000));
-                assertFalse(server.durableSeamsAvailable("GameEast", "GameEast").get(5, TimeUnit.SECONDS));
-                client.publish(new SectorTelemetry(19.8, 1024, true));
-                assertEquals(new SectorTelemetry(19.8, 1024, true), readings.poll(5, TimeUnit.SECONDS).telemetry());
-                assertTrue(server.durableSeamsAvailable("GameEast", "GameEast").get(5, TimeUnit.SECONDS));
-                assertFalse(server.durableSeamsAvailable("GameEast", "GameWest").get(5, TimeUnit.SECONDS));
+                assertFalse(server.durableSeamsAvailable("GameEast", "GameEast", SectorTelemetry.SEAMS_ONLY).get(5, TimeUnit.SECONDS));
+                var seams = new SectorTelemetry(19.8, 1024, SectorTelemetry.SEAMS_ONLY);
+                client.publish(seams);
+                assertEquals(seams, readings.poll(5, TimeUnit.SECONDS).telemetry());
+                assertTrue(server.durableSeamsAvailable("GameEast", "GameEast", SectorTelemetry.SEAMS_ONLY).get(5, TimeUnit.SECONDS));
+                assertFalse(server.durableSeamsAvailable("GameEast", "GameEast", SectorTelemetry.ALL_ROUTES).get(5, TimeUnit.SECONDS));
+                var allRoutes = new SectorTelemetry(19.8, 1024, SectorTelemetry.ALL_ROUTES);
+                client.publish(allRoutes);
+                assertEquals(allRoutes, readings.poll(5, TimeUnit.SECONDS).telemetry());
+                assertTrue(server.durableSeamsAvailable("GameEast", "GameEast", SectorTelemetry.ALL_ROUTES).get(5, TimeUnit.SECONDS));
+                assertFalse(server.durableSeamsAvailable("GameEast", "GameWest", SectorTelemetry.ALL_ROUTES).get(5, TimeUnit.SECONDS));
             }
             try (var replacement = new TelemetryClient(destination(server), clientTls(backend), ignored -> {})) {
                 assertNotNull(publishUntilReceived(replacement, readings, 5_000));
-                assertFalse(server.durableSeamsAvailable("GameEast", "GameEast").get(5, TimeUnit.SECONDS));
+                assertFalse(server.durableSeamsAvailable("GameEast", "GameEast", SectorTelemetry.SEAMS_ONLY).get(5, TimeUnit.SECONDS));
             }
         }
     }

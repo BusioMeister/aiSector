@@ -53,7 +53,7 @@ public class PlayerDataListener implements Listener {
         }
     }
 
-    private record DurableArrival(SectorTransfers.Transfer transfer, UUID claim, boolean recovered) {}
+    private record DurableArrival(SectorTransfers.Transfer transfer, UUID claim, boolean recovered, Location landing) {}
 
     private static final String DELETE_IF_UNCHANGED_SCRIPT = "if redis.call('get', KEYS[1]) == ARGV[1] "
             + "then return redis.call('del', KEYS[1]) else return 0 end";
@@ -164,6 +164,7 @@ public class PlayerDataListener implements Listener {
     }
 
     private CompletableFuture<String> redisTarget(UUID playerUuid) {
+        if (redisManager == null) return CompletableFuture.completedFuture(null);
         return redisManager.executeAsync(jedis -> jedis.get("player:final_teleport_target:" + playerUuid));
     }
 
@@ -215,13 +216,14 @@ public class PlayerDataListener implements Listener {
             if (transfer == null || !transfer.active() || transfer.phase() == SectorTransfers.Phase.PREPARED)
                 return loadLegacyJoinState(playerUuid);
             if (plugin.getDurableSeams() == null || !isDurableDestination(transfer))
-                throw new IllegalStateException("Backend does not own active seam " + transfer.route().operation());
+                throw new IllegalStateException("Backend does not own active transfer " + transfer.route().operation());
             return CompletableFuture.completedFuture(new JoinNetworkState(null, null, null, null, null,
-                    new DurableArrival(transfer, null, false)));
+                    new DurableArrival(transfer, null, false, null)));
         });
     }
 
     private CompletableFuture<JoinNetworkState> loadLegacyJoinState(UUID playerUuid) {
+        if (redisManager == null) return CompletableFuture.completedFuture(new JoinNetworkState(null, null, null, null, null, null));
         return redisManager.executeAsync(jedis -> {
             var keys = new ArrayList<>(List.of("player:is_respawning:" + playerUuid, "player:data:" + playerUuid,
                     "player:final_teleport_target:" + playerUuid, "player:force_sector_spawn:" + playerUuid));
@@ -235,7 +237,7 @@ public class PlayerDataListener implements Listener {
 
     private boolean isDurableDestination(SectorTransfers.Transfer transfer) {
         var route = transfer.route();
-        return SectorTransferRequest.isGameSeam(route.source(), route.destination(), route.exit())
+        return SectorTransferRequest.isDurableRoute(route.source(), route.destination(), route.exit())
                 && route.destination().equals(plugin.getConfig().getString("this-sector-name", ""));
     }
 
@@ -327,6 +329,22 @@ public class PlayerDataListener implements Listener {
             player.sendMessage(Messages.text("player-data-listener.twoj-ekwipunek-z-backupu-zostal-przywrocony"));
         }
 
+        if (state.durable() != null) {
+            var arrival = state.durable();
+            var route = arrival.transfer().route();
+            if (SectorTransferRequest.resolvesGameLanding(route.source(), route.destination(), route.exit())) {
+                var landing = arrival.landing();
+                boolean alreadyPlaced = prepared != null && prepared.matches(state.finalTargetData())
+                        && landing.equals(prepared.location());
+                finishJoinAt(player, state, restored, alreadyPlaced ? null : landing, true, false);
+                return;
+            }
+            if (SectorTransferRequest.RETURN_TO_SPAWN.equals(route.exit())) {
+                finishJoinAt(player, state, restored, sectorManager.lockedSpawnLocation(), false, false);
+                return;
+            }
+        }
+
         // The async spawn hook already submitted this exact request to Paper. Movement or mouse
         // input between that packet and profile completion is not evidence of a missed arrival.
         var target = state.finalTargetData() == null ? null : gson.fromJson(state.finalTargetData(), com.google.gson.JsonObject.class);
@@ -390,17 +408,78 @@ public class PlayerDataListener implements Listener {
             if (!SeamSaveReceipt.loaded(player, route.operation()))
                 throw new IllegalStateException("Seam " + route.operation() + " has no confirmed local save");
             finishJoinAt(player, new JoinNetworkState(null, null, null, null, state.pendingBackup(),
-                    new DurableArrival(transfer, transfer.destinationSession(), true)), null, null, false, false);
+                    new DurableArrival(transfer, transfer.destinationSession(), true, null)), null, null, false, false);
             return;
         }
         var payload = transfer.payload();
-        if (payload == null || payload.target() == null || payload.snapshot() == null || payload.respawnMarker() != null)
-            throw new IllegalArgumentException("Invalid durable seam payload for " + route.operation());
+        boolean respawn = SectorTransferRequest.RESPAWN.equals(route.exit());
+        boolean returning = SectorTransferRequest.RETURN_TO_SPAWN.equals(route.exit());
+        if (payload == null || payload.snapshot() == null
+                || (!returning && respawn != (payload.respawnMarker() != null)))
+            throw new IllegalArgumentException("Invalid durable transfer payload for " + route.operation());
+        if (returning) {
+            if (payload.target() != null || !sectorManager.isLockedSpawnBackend())
+                throw new IllegalArgumentException("Invalid returned Spawn transfer");
+            claimDurableArrival(player, state, null, false);
+            return;
+        }
+        if (SectorTransferRequest.ADMIN_SEND.equals(route.exit())) {
+            if (payload.target() != null) throw new IllegalArgumentException("Invalid forced sector arrival");
+            claimDurableArrival(player, state, null, false);
+            return;
+        }
+        if (payload.target() == null) throw new IllegalArgumentException("Missing durable destination");
         var target = gson.fromJson(payload.target(), com.google.gson.JsonObject.class);
-        if (target == null || !target.has("seam") || !route.destination().equals(target.get("seam").getAsString())
+        if (SectorTransferRequest.resolvesGameLanding(route.source(), route.destination(), route.exit())) {
+            resolveDurableGameLanding(player, state, target);
+            return;
+        }
+        boolean fixedSpawn = respawn || (sectorManager.isLockedSpawnBackend()
+                && (SectorTransferRequest.isAdminKind(route.exit()) || SectorTransferRequest.WARMUP.equals(route.exit())));
+        if (target == null || (fixedSpawn ? !sectorManager.isLockedSpawnBackend() || target.has("seam")
+                : !target.has("seam") || !route.destination().equals(target.get("seam").getAsString()))
                 || !validArrival(locationFromJson(payload.target())))
-            throw new IllegalArgumentException("Invalid durable seam destination for " + route.operation());
+            throw new IllegalArgumentException("Invalid durable destination for " + route.operation());
+        claimDurableArrival(player, state, null, false);
+    }
 
+    private void resolveDurableGameLanding(Player player, JoinNetworkState state, com.google.gson.JsonObject target) {
+        var transfer = state.durable().transfer();
+        var route = transfer.route();
+        boolean random = SectorTransferRequest.isSpawnButton(route.source(), route.destination(), route.exit());
+        if (target == null || (random != isSurfaceTarget(target)) || target.has("seam") || sectorManager.isLockedSpawnBackend())
+            throw new IllegalArgumentException("Invalid durable game landing");
+        boolean personalHome = target.has("personalHome");
+        var prepared = preparedLandings.get(player.getUniqueId());
+        if (prepared != null && prepared.matches(transfer.payload().target()) && validArrival(prepared.location())
+                && canLand(player.getUniqueId(), prepared.location(), personalHome)) {
+            claimDurableArrival(player, state, prepared.location(), personalHome);
+            return;
+        }
+        if (random) target.addProperty("y", 0);
+        Location seed = locationFromJson(target.toString());
+        if (!random) {
+            if (!validArrival(seed)) throw new IllegalArgumentException("Warmup destination is outside this sector");
+            if (canLand(player.getUniqueId(), seed, personalHome)) {
+                claimDurableArrival(player, state, seed, personalHome);
+                return;
+            }
+            player.sendMessage(Messages.text("guild-panel.permission-denied"));
+        }
+        Sector sector = seed == null ? null : sectorManager.randomArrivalSector(seed);
+        if (sector == null) throw new IllegalArgumentException("Landing seed is outside the destination sector");
+        new RandomSurfaceLanding(plugin).find(player, seed, sector,
+                candidate -> canLand(player.getUniqueId(), candidate, personalHome), landing -> {
+                    if (!isCurrentSession(player) || !userManager.isArriving(player)) return;
+                    if (landing == null) redirectDurableLandingToSpawn(player, route);
+                    else claimDurableArrival(player, state, landing, personalHome);
+                });
+    }
+
+    private void claimDurableArrival(Player player, JoinNetworkState state, Location landing, boolean personalHome) {
+        var transfer = state.durable().transfer();
+        var route = transfer.route();
+        var payload = transfer.payload();
         UUID claim = UUID.randomUUID();
         var seams = plugin.getDurableSeams();
         seams.claim(route, route.destination(), claim).whenComplete((claimed, error) -> {
@@ -414,14 +493,37 @@ public class PlayerDataListener implements Listener {
                     return;
                 }
                 try {
-                    applyNetworkState(player, new JoinNetworkState(null, payload.snapshot(), payload.target(), null,
-                            state.pendingBackup(), new DurableArrival(transfer, claim, false)));
+                    if (landing != null && (!validArrival(landing) || !canLand(player.getUniqueId(), landing, personalHome))) {
+                        seams.releaseUnapplied(route, claim).whenComplete((released, releaseError) ->
+                                scheduleMainThread(() -> {
+                                    if (!isCurrentSession(player)) return;
+                                    if (Boolean.TRUE.equals(released)) redirectDurableLandingToSpawn(player, route);
+                                    else failDurableArrival(player, route, releaseError);
+                                }));
+                        return;
+                    }
+                    String forcedSector = SectorTransferRequest.ADMIN_SEND.equals(route.exit()) ? route.destination() : null;
+                    applyNetworkState(player, new JoinNetworkState(payload.respawnMarker(), payload.snapshot(), payload.target(), forcedSector,
+                            state.pendingBackup(), new DurableArrival(transfer, claim, false, landing)));
                 } catch (RuntimeException applyError) {
                     failDurableArrival(player, route, applyError);
                 }
             });
             if (!scheduled && Boolean.TRUE.equals(claimed)) releaseUnappliedSeam(seams, route, claim);
         });
+    }
+
+    private void redirectDurableLandingToSpawn(Player player, SectorTransfers.Route route) {
+        player.sendMessage(Messages.text("player-data-listener.nie-znaleziono-bezpiecznego-miejsca-wracasz-na-spawn"));
+        var request = new SectorTransferRequest(route.player(), "Spawn", SectorTransferRequest.RETURN_TO_SPAWN, route.operation());
+        plugin.getDurableSeams().redirectFailedLanding(route).thenCompose(redirected -> redirected
+                ? plugin.querySector(ai.aisector.shared.net.SectorQuery.Kind.DURABLE_RETURN, request.encode())
+                : CompletableFuture.completedFuture("rejected")).whenComplete((reply, error) -> {
+                    if (error == null && "dispatched".equals(reply)) return;
+                    scheduleMainThread(() -> {
+                        if (isCurrentSession(player)) failDurableArrival(player, route, error);
+                    });
+                });
     }
 
     private void releaseUnappliedSeam(SectorTransfers seams, SectorTransfers.Route route, UUID claim) {
@@ -583,6 +685,7 @@ public class PlayerDataListener implements Listener {
 
     private CompletableFuture<Void> clearConsumedJoinKeys(UUID playerUuid, JoinNetworkState state,
                                        boolean consumedFinalTarget, boolean consumedForcedSector) {
+        if (redisManager == null) return CompletableFuture.completedFuture(null);
         return redisManager.<Void>executeAsync(jedis -> {
             if (state.respawning()) {
                 deleteIfUnchanged(jedis, "player:is_respawning:" + playerUuid, state.respawnMarker());

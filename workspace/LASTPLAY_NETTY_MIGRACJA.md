@@ -309,7 +309,27 @@ gildii, odtwarzanie cache i potwierdzone integracje zewnętrzne.
   starszy odczyt był w toku. Odczyt okresowy pozostaje ścieżką
   odtworzenia po utracie zdarzenia.
 
-### Licznik migracji — 66% wykonane, 34% do zrobienia
+### Kontynuacja — kopia offline bez procesu Redis
+
+- Mongo przechowuje transfery granicy, respawn z ekwipunkiem po śmierci,
+  wyjście przyciskiem ze Spawnu, przejścia po odliczaniu i zdalne
+  `/tp`, `/s`, `/send`. Velocity wysyła żądanie zapisu administracyjnego
+  do właściwej sesji Paper; pusta rezerwacja nie pozwala rozpocząć połączenia.
+  Przy braku bezpiecznego miejsca w grze nierozpakowany snapshot wraca
+  z graczem na Spawn.
+- `LASTPLAY_NO_REDIS=1` uruchamia izolowane `run/lastplay-no-redis`.
+  Velocity oraz wszystkie Paper używają Netty i MongoDB; launcher nie
+  uruchamia Redis, nie tworzy dla niego poświadczeń i nie potrzebuje WSL.
+  Próba techniczna bez klienta uruchomiła wszystkie trzy sektory i
+  zakończyła się `SAFE_SHUTDOWN_READY`. Wykonanie rozgrywki pozostaje
+  ręcznym etapem akceptacji.
+- Nadal pozostają: import trwałych danych istniejącej sieci, usunięcie
+  warstwy zgodności i Jedis, przełączenie integracji zewnętrznych oraz
+  obsługa operacyjna niejednoznacznych transferów i blokad. Zewnętrzni
+  konsumenci `aisector:admin_chat`, `sector-border-init:*` i zdalnego
+  `invsee` nie są potwierdzeni; potrzebne są informacje od Bifu.
+
+### Licznik migracji — 80% wykonane, 20% do zrobienia
 
 To szacunek zakresu według ważonych etapów. Wagi odzwierciedlają ryzyko
 i nakład prac; nie są pomiarem czasu ani procentem limitu sesji.
@@ -322,20 +342,19 @@ jeszcze włączone w istniejącej sieci.
 | Telemetria, obecność, odczyty sektorów i checkpoint wyłączenia | 10 | 10 | 0 |
 | Komendy, zdarzenia i routing pakietów | 12 | 10 | 2 |
 | Dane trwałe: spawn, moderacja, przerwa, PM i backupy | 13 | 10 | 3 |
-| Transfer szczegółowego stanu, respawn i odzyskiwanie | 25 | 13 | 12 |
+| Transfer szczegółowego stanu, respawn i odzyskiwanie | 25 | 22 | 3 |
 | Spójność gildii, blokady, cache i rozliczanie awarii | 10 | 8 | 2 |
 | Integracje zewnętrzne (`invsee`, czat admina, inicjalizacja borderów) | 5 | 0 | 5 |
-| Importy, wycięcie Jedis/Redis i pełna akceptacja kopii offline | 10 | 0 | 10 |
-| **Razem** | **100** | **66** | **34** |
+| Importy, wycięcie Jedis/Redis i pełna akceptacja kopii offline | 10 | 5 | 5 |
+| **Razem** | **100** | **80** | **20** |
 
 Bramka 100%: oba pluginy i launcher uruchamiają kopię offline bez Redis,
 gracz przechodzi scenariusze 26.3, a zapis i zatrzymanie trzech sektorów
-kończą się `SAFE_SHUTDOWN_READY`. Najwięcej zostało w transferach i
-odzyskiwaniu oraz w końcowym przełączeniu.
+kończą się `SAFE_SHUTDOWN_READY`; rozliczone są importy i zewnętrzni
+konsumenci, a oba pluginy można zbudować bez Jedis.
 
 Zabezpieczenie kopii testowej: przed przejściem w trybie Mongo Velocity
 potwierdza obsługę tego trybu na aktualnych połączeniach obu sektorów.
 Po reconnect wymaga świeżej telemetrii z nowego połączenia. Profil
-`LASTPLAY_TEST_MONGO=1` tworzy osobny katalog `run/lastplay-mongo-test`;
-nie przełącza dotychczasowej kopii. Macierz komend dla testu ręcznego
-jest w `aiSector/WORKSPACE.md`.
+`LASTPLAY_NO_REDIS=1` nie przełącza dotychczasowej kopii. Macierz komend
+dla testu ręcznego jest w `aiSector/WORKSPACE.md`.

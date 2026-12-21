@@ -90,9 +90,7 @@ public class TpposCommand implements CommandExecutor {
 
             try {
                 String snapshot = userManager.serializePlayerDataForTransfer(player, player.getLocation());
-                Map<String, String> transferKeys = Map.of(
-                        "player:final_teleport_target:" + player.getUniqueId(), locationToJson(targetLocation));
-                sectorManager.transferPlayerAsync(player, targetSectorName, snapshot, transferKeys);
+                sectorManager.transferToCoordinates(player, targetSectorName, snapshot, locationToJson(targetLocation));
             } catch (RuntimeException exception) {
                 plugin.getLogger().warning("Could not prepare coordinate transfer for " + player.getName()
                         + ": " + exception.getMessage());

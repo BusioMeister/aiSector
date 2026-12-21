@@ -67,7 +67,7 @@ public class PlayerDeathListener implements Listener {
 
         // 🔥 TWOJA ORYGINALNA LOGIKA: Zapisujemy sektor śmierci do celów respawnu 🔥
         plugin.getPlayerDeathSectors().put(victimUuid, sectorName);
-        redisManager.executeAsync(jedis -> jedis.del("player:data:" + victimUuid))
+        if (redisManager != null) redisManager.executeAsync(jedis -> jedis.del("player:data:" + victimUuid))
                 .exceptionally(error -> {
                     plugin.getLogger().warning("Could not clear stale player data after death: " + error.getMessage());
                     return null;
