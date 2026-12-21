@@ -23,12 +23,12 @@ class SeamSaveReceiptTest {
         var receipt = CompoundBinaryTag.builder().putString("aisector:seam_save", operation.toString()).build();
         var nbt = CompoundBinaryTag.builder().put("BukkitValues", receipt).build();
         BinaryTagIO.writer().write(nbt, previous, BinaryTagIO.Compression.GZIP);
-        assertThrows(UncheckedIOException.class, () -> SeamSaveReceipt.verify(saved, operation));
+        assertThrows(UncheckedIOException.class, () -> TransferSaveReceipt.verify(saved, operation));
 
         BinaryTagIO.writer().write(CompoundBinaryTag.empty(), saved, BinaryTagIO.Compression.GZIP);
-        assertThrows(IllegalStateException.class, () -> SeamSaveReceipt.verify(saved, operation));
+        assertThrows(IllegalStateException.class, () -> TransferSaveReceipt.verify(saved, operation));
         BinaryTagIO.writer().write(nbt, saved, BinaryTagIO.Compression.GZIP);
-        assertDoesNotThrow(() -> SeamSaveReceipt.verify(saved, operation));
-        assertThrows(IllegalStateException.class, () -> SeamSaveReceipt.verify(saved, UUID.randomUUID()));
+        assertDoesNotThrow(() -> TransferSaveReceipt.verify(saved, operation));
+        assertThrows(IllegalStateException.class, () -> TransferSaveReceipt.verify(saved, UUID.randomUUID()));
     }
 }

@@ -340,7 +340,18 @@ gildii, odtwarzanie cache i potwierdzone integracje zewnętrzne.
   nadpisuje Mongo. Aktywne snapshoty, backupy oraz blokady trzeba
   rozliczyć przed przełączeniem. Nie wykonano importu produkcyjnego.
 
-### Licznik migracji — 85% wykonane, 15% do zrobienia
+### Kontynuacja — stan po awarii i nieśledzone przejścia
+
+- W trybie bez Redis proxy odrzuca `/server` i wymaga autoryzacji każdej
+  zmiany backendu. Po ponownym wejściu Mongo rozstrzyga również terminalne
+  operacje, niezależnie od tego, czy proxy zdążyło zapisać preferowany sektor.
+- `InspectLastPlayRecovery.java` raportuje oczekujące operacje na kopii
+  i może domknąć dokładne `CLAIMED` tylko z potwierdzeniem w aktualnym `.dat`
+  właściwego sektora. Używa tej samej walidacji co Paper i warunkowego
+  zapisu w Mongo. Bez potwierdzenia nie ponawia ekwipunku i nie zwalnia
+  niejednoznacznych blokad gildii ani backupów.
+
+### Licznik migracji — 88% wykonane, 12% do zrobienia
 
 To szacunek zakresu według ważonych etapów. Wagi odzwierciedlają ryzyko
 i nakład prac; nie są pomiarem czasu ani procentem limitu sesji.
@@ -351,13 +362,13 @@ jeszcze włączone w istniejącej sieci.
 |---|---:|---:|---:|
 | Transport Netty, mTLS, ograniczenia i ponowne połączenie | 15 | 15 | 0 |
 | Telemetria, obecność, odczyty sektorów i checkpoint wyłączenia | 10 | 10 | 0 |
-| Komendy, zdarzenia i routing pakietów | 12 | 10 | 2 |
+| Komendy, zdarzenia i routing pakietów | 12 | 11 | 1 |
 | Dane trwałe: spawn, moderacja, przerwa, PM i backupy | 13 | 13 | 0 |
-| Transfer szczegółowego stanu, respawn i odzyskiwanie | 25 | 22 | 3 |
+| Transfer szczegółowego stanu, respawn i odzyskiwanie | 25 | 24 | 1 |
 | Spójność gildii, blokady, cache i rozliczanie awarii | 10 | 8 | 2 |
 | Integracje zewnętrzne (`invsee`, czat admina, inicjalizacja borderów) | 5 | 0 | 5 |
 | Importy, wycięcie Jedis/Redis i pełna akceptacja kopii offline | 10 | 7 | 3 |
-| **Razem** | **100** | **85** | **15** |
+| **Razem** | **100** | **88** | **12** |
 
 Bramka 100%: oba pluginy i launcher uruchamiają kopię offline bez Redis,
 gracz przechodzi scenariusze 26.3, a zapis i zatrzymanie trzech sektorów

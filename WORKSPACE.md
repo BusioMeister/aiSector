@@ -39,8 +39,9 @@ Minecraft Java **26.3**: `127.0.0.1:25575`, panel:
 kopia. Szczegóły wymagań są w odtworzonym `README.md`.
 
 1. `/sectorinfo`: trzy sektory online, każdy pokazuje TPS i RAM.
-   Na Spawnie sprawdź, że `/server GameEast` nie omija blokady, po czym
-   wyjdź przyciskiem na gąbce.
+   Na Spawnie sprawdź, że `/server GameEast` jest zablokowane, po czym
+   wyjdź przyciskiem na gąbce. Na GameWest sprawdź ponownie, że
+   `/server GameEast` jest zablokowane i normalna granica nadal działa.
 2. Na sektorze gry daj sobie przedmiot i zbroję, wybierz wyraźnie inny
    slot, włącz `/fly`, unieś się i podejdź do granicy. `/tppos -2 141 0`
    ustawia po zachodniej stronie granicy. Przejdź przez `X=0` i wróć

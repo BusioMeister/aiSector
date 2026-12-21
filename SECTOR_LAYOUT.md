@@ -390,6 +390,11 @@ w [WORKSPACE.md](WORKSPACE.md). Pluginy mają wtedy `redis.enabled: false`
 spawnu, administracja, przerwa, PM, backupy i blokady gildii używają
 MongoDB. Tryb zgodności Redis nadal jest dostępny dla starszych instalacji.
 
+W trybie bez Redis bezpośrednia zmiana backendu jest blokowana również
+na sektorach gry. Należy używać przejść i komend obsługiwanych przez
+Paper. Po awarii proxy o sektorze ponownego wejścia decyduje ostatnia
+operacja Mongo, także gdy zakończono ją przed zapisem preferencji w proxy.
+
 ### Próba importu danych Redis na kopiach
 
 Zatrzymaj sektory i proxy obsługujące kopie, zachowaj kopie baz i uruchom
@@ -410,3 +415,28 @@ Zapisuje wyłącznie brakujące rekordy; ponowienie rozpoznaje wpisy już
 przeniesione. Konflikt w Mongo lub aktywna kolejka snapshotów/backupów
 blokuje import. Skopiowane światy i baza Mongo są osobnym wejściem
 próby; importer nie przenosi ich ani nie zapisuje nic do Redis.
+
+### Rozliczenie transferu na zatrzymanej kopii
+
+Zatrzymaj proxy i wszystkie sektory kopii. Uruchom wyłącznie jej Mongo
+na dedykowanym porcie jak w próbie importu. Raport pokazuje niezakończone
+transfery, oczekujące backupy i blokady gildii, bez zawartości ekwipunku
+ani tokenów blokad:
+
+```powershell
+java -cp aiSector/target/aiSector-2.0.0-SNAPSHOT.jar tools/runtime/InspectLastPlayRecovery.java --report 37027 lastplay_migration_rehearsal
+```
+
+`ROUTING` sam wznawia się przy wejściu na sektor docelowy. `CLAIMED` z
+potwierdzeniem w aktualnym zapisie Paper może zostać domknięty bez
+ponownego zastosowania snapshotu. Przykład (podstaw dokładnego gracza
+i operację z raportu, a `world` to główny świat sektora):
+
+```powershell
+java -cp aiSector/target/aiSector-2.0.0-SNAPSHOT.jar tools/runtime/InspectLastPlayRecovery.java --complete-saved-transfer 37027 lastplay_migration_rehearsal D:\kopia-lastplay world UUID_GRACZA UUID_OPERACJI
+```
+
+Brak potwierdzenia oznacza, że nie wiadomo, czy ekwipunek został
+zastosowany. Narzędzie odmawia zapisu w takim przypadku. Oczekujący
+backup z aktywnym odbiorem i blokada gildii po awarii również wymagają
+sprawdzenia zapisu przed rozliczeniem; raport ich nie modyfikuje.

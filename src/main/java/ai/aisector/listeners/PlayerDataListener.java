@@ -640,7 +640,7 @@ public class PlayerDataListener implements Listener {
         } catch (RuntimeException error) {
             return CompletableFuture.failedFuture(error);
         }
-        return plugin.getMongoDBManager().executeAsync(() -> SeamSaveReceipt.verify(playerData, route.operation()))
+        return plugin.getMongoDBManager().executeAsync(() -> TransferSaveReceipt.verify(playerData, route.operation()))
                 .thenCompose(ignored -> plugin.getDurableSeams().complete(route, arrival.claim()))
                 .thenAccept(completed -> {
                     if (!completed) throw new IllegalStateException("Seam completion no longer owns " + route.operation());
