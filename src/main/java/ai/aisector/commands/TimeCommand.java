@@ -3,7 +3,6 @@ package ai.aisector.commands;
 import ai.aisector.utils.Messages;
 
 import ai.aisector.SectorPlugin;
-import ai.aisector.shared.RedisChannels;
 import ai.aisector.shared.net.SectorQuery;
 import ai.aisector.utils.BukkitTaskScheduler;
 import com.google.gson.JsonObject;
@@ -43,7 +42,7 @@ public class TimeCommand implements CommandExecutor {
         timeUpdate.addProperty("timeType", time);
         timeUpdate.addProperty("admin", sender.getName());
 
-        plugin.publishSectorNotice(SectorQuery.Kind.TIME, RedisChannels.GLOBAL_TIME_CHANGE, timeUpdate.toString())
+        plugin.publishSectorNotice(SectorQuery.Kind.TIME, timeUpdate.toString())
                 .whenComplete((subscribers, error) -> BukkitTaskScheduler.execute(plugin, () -> {
                     if (sender instanceof org.bukkit.entity.Player player && !player.isOnline()) return;
                     if (error != null || subscribers == null || subscribers == 0) {

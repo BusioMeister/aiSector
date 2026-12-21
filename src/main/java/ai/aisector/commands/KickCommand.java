@@ -3,7 +3,6 @@ package ai.aisector.commands;
 import ai.aisector.utils.Messages;
 
 import ai.aisector.SectorPlugin;
-import ai.aisector.shared.RedisChannels;
 import ai.aisector.resolver.NameResolver;
 import com.google.gson.JsonObject;
 import org.bukkit.Bukkit;
@@ -68,11 +67,7 @@ public final class KickCommand implements CommandExecutor {
         kick.addProperty("uuid", uuid.toString());
         kick.addProperty("message", kickMessage);
 
-        var delivery = plugin.usesNettyForSectorData() ? BanPersistence.notifyProxy(plugin, broadcast.toString(), kick.toString())
-                : plugin.getRedisManager().executeAsync(jedis -> jedis.eval(
-                "redis.call('publish', KEYS[1], ARGV[1]); return redis.call('publish', KEYS[2], ARGV[2])",
-                java.util.List.of(RedisChannels.BAN_BROADCAST, RedisChannels.BAN_KICK),
-                java.util.List.of(broadcast.toString(), kick.toString())));
+        var delivery = BanPersistence.notifyProxy(plugin, broadcast.toString(), kick.toString());
         delivery.whenComplete((published, error) -> BukkitTaskScheduler.execute(plugin, () -> {
             if (sender instanceof Player player && !player.isOnline()) return;
             if (error != null) {

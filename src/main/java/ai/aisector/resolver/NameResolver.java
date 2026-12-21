@@ -5,7 +5,7 @@ import ai.aisector.shared.net.SectorQuery;
 import com.mongodb.client.model.Filters;
 import org.bukkit.Bukkit;
 import org.bson.Document;
-import org.json.JSONObject;
+import com.google.gson.JsonParser;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -63,9 +63,7 @@ public class NameResolver {
         }
 
         String nameLower = username.toLowerCase(Locale.ROOT);
-        var onlineUuid = plugin.usesNettyForSectorData()
-                ? plugin.querySector(SectorQuery.Kind.ONLINE_UUID, username)
-                : plugin.getRedisManager().hgetAsync("global:players", nameLower);
+        var onlineUuid = plugin.querySector(SectorQuery.Kind.ONLINE_UUID, username);
         return onlineUuid
                 .handle((uuidValue, error) -> error == null ? parseUuid(uuidValue) : Optional.<UUID>empty())
                 .thenCompose(remoteUuid -> {
@@ -146,7 +144,9 @@ public class NameResolver {
                             return Optional.<UUID>empty();
                         }
                         try {
-                            String id = new JSONObject(response.body()).optString("id", "");
+                            var value = JsonParser.parseString(response.body()).getAsJsonObject().get("id");
+                            String id = value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()
+                                    ? value.getAsString() : "";
                             if (!id.matches("^[0-9a-fA-F]{32}$")) return Optional.<UUID>empty();
                             String uuid = id.substring(0, 8) + "-" + id.substring(8, 12) + "-"
                                     + id.substring(12, 16) + "-" + id.substring(16, 20) + "-" + id.substring(20);

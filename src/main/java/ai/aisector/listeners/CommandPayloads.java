@@ -6,8 +6,8 @@ import java.util.Optional;
 import java.util.UUID;
 
 /** Strict parsers for command/control messages consumed from Redis by Paper. */
-final class CommandRedisPayloads {
-    private CommandRedisPayloads() { }
+final class CommandPayloads {
+    private CommandPayloads() { }
 
     record LocalTeleport(String playerName, String targetName) { }
     record AdminLocationRequest(UUID adminUuid, String targetName) { }

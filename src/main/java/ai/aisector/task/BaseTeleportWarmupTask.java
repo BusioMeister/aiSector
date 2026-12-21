@@ -37,22 +37,17 @@ public class BaseTeleportWarmupTask extends BukkitRunnable {
     private final TeleportCountdown countdown;
     private final String successMessage;
 
-    private final String redisKey;
-    private final int redisTtlSeconds;
 
     private final BossBar bossBar;
     private final boolean personalHome;
 
     public BaseTeleportWarmupTask(Player player, Location targetLocation, String targetWorldName,
-                                  String targetSector, int warmupSeconds, String successMessage, String redisKey,
-                                  int redisTtlSeconds, SectorPlugin plugin) {
-        this(player, targetLocation, targetWorldName, targetSector, warmupSeconds, successMessage, redisKey,
-                redisTtlSeconds, plugin, false);
+                                  String targetSector, int warmupSeconds, String successMessage, SectorPlugin plugin) {
+        this(player, targetLocation, targetWorldName, targetSector, warmupSeconds, successMessage, plugin, false);
     }
 
     BaseTeleportWarmupTask(Player player, Location targetLocation, String targetWorldName,
-                           String targetSector, int warmupSeconds, String successMessage, String redisKey,
-                           int redisTtlSeconds, SectorPlugin plugin, boolean personalHome) {
+                           String targetSector, int warmupSeconds, String successMessage, SectorPlugin plugin, boolean personalHome) {
         this.player = player;
         this.personalHome = personalHome;
         this.startLocation = player.getLocation();
@@ -64,8 +59,6 @@ public class BaseTeleportWarmupTask extends BukkitRunnable {
         this.countdown = new TeleportCountdown(warmupSeconds);
         this.successMessage = successMessage;
 
-        this.redisKey = redisKey;
-        this.redisTtlSeconds = redisTtlSeconds;
 
         this.plugin = plugin;
         this.sectorManager = plugin.getSectorManager();
@@ -214,7 +207,7 @@ public class BaseTeleportWarmupTask extends BukkitRunnable {
             String snapshot = userManager.serializePlayerDataForTransfer(player, player.getLocation());
             var target = locationData(targetLocation, targetWorldName);
             if (personalHome) target.put("personalHome", true);
-            sectorManager.transferAfterTeleportWarmup(player, targetSector, snapshot, redisKey, GSON.toJson(target), redisTtlSeconds)
+            sectorManager.transferAfterTeleportWarmup(player, targetSector, snapshot, GSON.toJson(target))
                     .whenComplete((ignored, error) ->
                             TeleportWarmupRegistry.completePendingOperation(player, operationToken));
         } catch (RuntimeException exception) {

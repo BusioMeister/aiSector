@@ -8,7 +8,7 @@ import ai.aisector.utils.BukkitTaskScheduler;
 import org.bukkit.Bukkit;
 import org.bukkit.command.*;
 import org.bukkit.entity.Player;
-import org.json.JSONObject;
+import com.google.gson.JsonObject;
 
 import java.time.Instant;
 import java.util.Optional;
@@ -66,17 +66,17 @@ public class BanCommand implements CommandExecutor {
     private void persistBan(CommandSender sender, String targetName, UUID uuid, String reason,
                             String bannedBy, long minutes, boolean permanent) {
         long expiresAt = permanent ? -1 : System.currentTimeMillis() + minutes * 60_000L;
-        JSONObject broadcast = new JSONObject();
-        broadcast.put("type", "user");
-        broadcast.put("name", targetName);
-        broadcast.put("by", bannedBy);
-        broadcast.put("reason", reason);
-        broadcast.put("perm", permanent);
-        broadcast.put("minutes", minutes);
+        JsonObject broadcast = new JsonObject();
+        broadcast.addProperty("type", "user");
+        broadcast.addProperty("name", targetName);
+        broadcast.addProperty("by", bannedBy);
+        broadcast.addProperty("reason", reason);
+        broadcast.addProperty("perm", permanent);
+        broadcast.addProperty("minutes", minutes);
 
-        JSONObject kick = new JSONObject();
-        kick.put("uuid", uuid.toString());
-        kick.put("message", banMessage(targetName, bannedBy, reason, expiresAt));
+        JsonObject kick = new JsonObject();
+        kick.addProperty("uuid", uuid.toString());
+        kick.addProperty("message", banMessage(targetName, bannedBy, reason, expiresAt));
         String banId = UUID.randomUUID().toString();
         long createdAt = System.currentTimeMillis();
 

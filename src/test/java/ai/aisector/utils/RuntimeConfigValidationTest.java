@@ -8,14 +8,14 @@ class RuntimeConfigValidationTest {
     @Test
     void acceptsDefaultAndIsolatedStagingEndpoints() {
         assertDoesNotThrow(() -> RuntimeConfigValidation.validate(Map.of()));
-        assertDoesNotThrow(() -> RuntimeConfigValidation.validate(Map.of("redis.port", 6380,
-                "mongodb.database", "aisector_staging", "this-sector-name", "Sector1")));
+        assertDoesNotThrow(() -> RuntimeConfigValidation.validate(Map.of("mysql.enabled", true, "mysql.port", 3307,
+                "mongodb.database", "aisector_staging", "this-sector-name", "Spawn")));
     }
 
     @Test
     void rejectsMalformedConfigInsteadOfSilentlyFallingBackToProductionDefaults() {
-        for (Object value : new Object[]{"6380", 6380.5, 0, 65536, Double.NaN}) {
-            assertThrows(IllegalArgumentException.class, () -> RuntimeConfigValidation.validate(Map.of("redis.port", value)));
+        for (Object value : new Object[]{"3307", 3307.5, 0, 65536, Double.NaN}) {
+            assertThrows(IllegalArgumentException.class, () -> RuntimeConfigValidation.validate(Map.of("mysql.enabled", true, "mysql.port", value)));
         }
         assertThrows(IllegalArgumentException.class, () -> RuntimeConfigValidation.validate(Map.of("mysql.enabled", "false")));
         assertThrows(IllegalArgumentException.class, () -> RuntimeConfigValidation.validate(Map.of("this-sector-name", "sector:bad")));

@@ -3,7 +3,6 @@ package ai.aisector.commands;
 import ai.aisector.utils.Messages;
 
 import ai.aisector.SectorPlugin;
-import ai.aisector.shared.RedisChannels;
 import com.google.gson.JsonObject;
 import org.bukkit.Bukkit;
 import org.bukkit.command.Command;
@@ -49,7 +48,7 @@ public class SendCommand implements CommandExecutor {
         request.addProperty("targetSector", targetSector);
 
         sender.sendMessage(Messages.text("send-command.przetwarzanie-prosby-o-wyslanie-gracza"));
-        plugin.publishSectorNotice(ai.aisector.shared.net.SectorQuery.Kind.SEND_REQUEST, RedisChannels.SEND_REQUEST, request.toString())
+        plugin.publishSectorNotice(ai.aisector.shared.net.SectorQuery.Kind.SEND_REQUEST, request.toString())
                 .whenComplete((subscribers, error) -> BukkitTaskScheduler.execute(plugin, () -> {
                     if (sender instanceof Player player && !player.isOnline()) return;
                     if (error != null || subscribers == null || subscribers == 0) {

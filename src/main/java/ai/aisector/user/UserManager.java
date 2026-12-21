@@ -55,7 +55,7 @@ public class UserManager {
         this.transferGuard = new TransferSnapshotGuard(plugin);
     }
 
-    /** Captures Bukkit player state; call on the server thread before asynchronous Redis I/O. */
+    /** Captures Bukkit player state; call on the server thread before asynchronous transfer I/O. */
     public String serializePlayerDataForTransfer(Player player, Location targetLocation) {
         Objects.requireNonNull(player, "player");
         Objects.requireNonNull(targetLocation, "targetLocation");

@@ -2,7 +2,6 @@ package ai.aisector.listeners;
 
 import ai.aisector.SectorPlugin;
 import ai.aisector.database.MongoDBManager;
-import ai.aisector.database.RedisManager;
 import ai.aisector.sectors.SectorManager;
 import ai.aisector.ranking.CombatRanking;
 import ai.aisector.ranking.DeathAnnouncements;
@@ -23,7 +22,6 @@ public class PlayerDeathListener implements Listener {
     private final SectorPlugin plugin;
     private final MongoDBManager mongoDBManager;
     private final SectorManager sectorManager;
-    private final RedisManager redisManager; // <-- DODAJEMY POLE
     private final CombatRanking ranking;
     private final java.util.Set<java.util.concurrent.CompletableFuture<?>> backups = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
@@ -35,7 +33,6 @@ public class PlayerDeathListener implements Listener {
         this.plugin = plugin;
         this.mongoDBManager = mongoDBManager;
         this.sectorManager = sectorManager;
-        this.redisManager = plugin.getRedisManager(); // <-- INICJALIZUJEMY POLE
         this.ranking = new CombatRanking(plugin);
     }
 
@@ -67,12 +64,6 @@ public class PlayerDeathListener implements Listener {
 
         // 🔥 TWOJA ORYGINALNA LOGIKA: Zapisujemy sektor śmierci do celów respawnu 🔥
         plugin.getPlayerDeathSectors().put(victimUuid, sectorName);
-        if (redisManager != null) redisManager.executeAsync(jedis -> jedis.del("player:data:" + victimUuid))
-                .exceptionally(error -> {
-                    plugin.getLogger().warning("Could not clear stale player data after death: " + error.getMessage());
-                    return null;
-                });
-
         // 🔥 NOWA LOGIKA: Zapisujemy pełny backup do bazy danych MongoDB 🔥
         // 1. Serializujemy ekwipunek
         try {

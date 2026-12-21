@@ -23,13 +23,11 @@ import org.bukkit.event.inventory.InventoryMoveItemEvent;
 import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.event.inventory.InventoryPickupItemEvent;
 import org.bukkit.event.player.*;
-import redis.clients.jedis.JedisPubSub;
 
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
-public final class ShutdownCheckpoint extends JedisPubSub implements Listener {
-    public static final String CHANNEL = "aisector:shutdown:checkpoint";
+public final class ShutdownCheckpoint implements Listener {
     private final SectorPlugin plugin;
     private final String sector;
     private UUID draining;
@@ -42,8 +40,8 @@ public final class ShutdownCheckpoint extends JedisPubSub implements Listener {
 
     public boolean draining() { return draining != null; }
 
-    @Override public void onMessage(String channel, String message) {
-        if (!CHANNEL.equals(channel) || message == null || message.length() > 44) return;
+    public void onAction(String message) {
+        if (message == null || message.length() > 44) return;
         String[] fields = message.split(":", 2);
         if (fields.length != 2) return;
         final UUID id;
@@ -60,7 +58,7 @@ public final class ShutdownCheckpoint extends JedisPubSub implements Listener {
                     }
                 }
                 case "save" -> {
-                    if (plugin.usesNettyForSectorData() && !id.equals(draining)) {
+                    if (!id.equals(draining)) {
                         acknowledge(id, sector, "failed");
                     } else if (freeze(id) && !saving) {
                         saving = true;
@@ -115,23 +113,11 @@ public final class ShutdownCheckpoint extends JedisPubSub implements Listener {
     }
 
     private void acknowledge(UUID id, String field, String state) {
-        if (plugin.usesNettyForSectorData()) {
-            plugin.querySector(SectorQuery.Kind.SHUTDOWN_ACK, (field.startsWith("freeze:") ? "freeze:" : "save:") + id + ":" + state)
-                    .exceptionally(error -> {
-                        plugin.getLogger().warning("Could not acknowledge shutdown checkpoint " + id + ": " + error);
-                        return null;
-                    });
-            return;
-        }
-        plugin.getRedisManager().executeAsync(jedis -> {
-            String key = CHANNEL + ":" + id;
-            jedis.hset(key, field, state);
-            jedis.expire(key, 120);
-            return null;
-        }).exceptionally(error -> {
-            plugin.getLogger().warning("Could not acknowledge shutdown checkpoint " + id + ": " + error);
-            return null;
-        });
+        plugin.querySector(SectorQuery.Kind.SHUTDOWN_ACK, (field.startsWith("freeze:") ? "freeze:" : "save:") + id + ":" + state)
+                .exceptionally(error -> {
+                    plugin.getLogger().warning("Could not acknowledge shutdown checkpoint " + id + ": " + error);
+                    return null;
+                });
     }
 
     private void clear() {

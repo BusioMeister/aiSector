@@ -79,7 +79,7 @@ bieżącego sektora. Zawartość łódki ze skrzynią wypada po stronie sektora.
 Teksty pluginów znajdują się w plikach UTF-8 `plugins/aiSECTOR/messages.properties`
 na każdym backendzie i `plugins/velocitysector/messages.properties` na proxy.
 Każdy proces czyta swój plik. Po edycji użyj `/core reload` na dowolnym sektorze
-(operator lub `aisector.core.reload`). Polecenie rozsyła żądanie przez Redis;
+(operator lub `aisector.core.reload`). Polecenie rozsyła żądanie przez Netty;
 nie kopiuje plików i nie przeładowuje ustawień mapy ani baz danych.
 Nieusunięte modyfikacje zostają w pliku przy aktualizacji, a brakujące klucze
 używają domyślnych wartości z JAR-a. `{0}`, `{1}`, itd. to parametry.
@@ -269,40 +269,17 @@ Archiwum mapy, jeśli zostało wygenerowane lokalnym narzędziem
 podziałem. W `Spawn/world` przygotowano platformę i przycisk na gąbce przy
 `2050 127 2046`. Rozpakuj każdy świat tylko do odpowiedniego, zatrzymanego
 backendu, po sprawdzeniu backupu. Nie nadpisuj istniejących `world/` w ciemno.
-## Netty: statystyki i lista graczy
+## Netty: komunikacja sektorów
 
-Velocity i Paper czytają `sector-netty.properties` z katalogu danych
-własnego pluginu. Brak pliku oznacza `mode=redis`. W `mode=shadow` stara
-ścieżka pozostaje źródłem dla graczy, a Velocity porównuje statystyki i
-listy graczy z Netty na poziomie `DEBUG`. W `mode=netty` te dwa obszary
-korzystają wyłącznie z Netty. Ustaw ten sam tryb na proxy i wszystkich
-sektorach przy zatrzymanej kopii offline. Tryb `netty` przełącza także GUI
-sektorów, wyszukiwanie aktywnego UUID, pogodę, czas, `/core reload`,
-komunikaty śmierci, `/ppa`, `/kick`, `/alert`, invalidacje gildii, sterowanie przerwą i potwierdzenia
-bezpiecznego zatrzymania. Transport potwierdza rozesłanie zwykłych zdarzeń;
-przerwa zapisu wymaga odrębnych potwierdzeń sektorów.
-Polecenie przełączenia sektora (przejście granicy i trasy ze Spawnu) idzie
-przez Netty. Wszystkie sektory i proxy muszą mieć zgodny tryb i wersję
-pluginów. Żądanie zapisu od Velocity, odpowiedź sektora i powiadomienie
-o anulowaniu też idą przez Netty. Snapshot transferu, rezerwacja,
-warunkowe sprzątanie przy anulowaniu i nieprzeniesione usługi nadal
-wymagają Redis.
-Przy `/tpa` i `/tpaccept` żądanie oraz celowane zlecenie rozgrzewki
-także idą przez Netty; przejście na inny sektor nadal pobiera snapshot
-ze starej ścieżki. Zdalne `/tp` odczytuje pozycję z właściwego sektora
-przez jednorazowe żądanie Netty. `/s` i `/send` przyjmują żądania po
-Netty; rezerwacja celu i zapis w teleportach administracyjnych nadal
-korzystają z Redis.
-W trybie `netty` ukrycie aktywnych graczy jest odtwarzane z list
-przesyłanych przez przypisane sektory. Flaga `/v` pozostaje w profilu
-Mongo, a zewnętrzny `aisector:admin_chat` nadal działa po staremu.
-Tagi gildii w `netty` są nakładane na lokalnej tablicy wyników gracza,
-bez wysyłania pakietu przez Redis do własnego sektora.
+Velocity i Paper wymagają `sector-netty.properties` w katalogach danych
+pluginów. Netty obsługuje telemetrię, obecność, GUI sektorów, moderację,
+przerwę, teleporty, komunikaty i potwierdzenia zapisu. MongoDB przechowuje
+ustawienia, blokady, rezerwacje i snapshoty transferu. Wdrażaj zgodne
+wersje obu pluginów razem we wszystkich trzech sektorach.
 
 Przykład dla Velocity:
 
 ```properties
-mode=shadow
 host=127.0.0.1
 port=25675
 certificate=tls/proxy.pem
@@ -316,7 +293,6 @@ sector.GameEast=tls/gameeast.pem
 Przykład dla Paper GameEast:
 
 ```properties
-mode=shadow
 host=127.0.0.1
 port=25675
 certificate=tls/gameeast.pem
@@ -328,98 +304,38 @@ trusted-ca=tls/offline-ca.pem
 SAN zgodny z `host` klienta. Każdy backend ma osobny certyfikat, dokładnie
 ten, który wprowadzono w `sector.<nazwa>` na proxy. Klucze prywatne w PEM
 (PKCS#8) są tylko na właściwym procesie; offline i publiczna sieć używają
-oddzielnych certyfikatów. Przełączenie na `redis` cofa wybór transportu
-komunikacji po restarcie. To nie cofa ewentualnego przełączenia baz.
+oddzielnych certyfikatów.
 
-### Ustawienia trwałe w Mongo przy testowym przełączeniu
+### MongoDB i trwałe transfery
 
-- Na wszystkich sektorach `global-spawn.storage: mongo`. Do
-  `global-spawn.bootstrap-json` wpisz wcześniej odczytany i sprawdzony JSON
-  spawnu; może zostać wstawiony tylko przy braku rekordu. Każdy sektor ma
-  mieć to samo źródło zapisu.
-- `private-messages.storage: mongo` na wszystkich sektorach korzysta z
-  `private_message_preferences`. Dokumenty mają `_id` z UUID i pola
-  `disabled` oraz opcjonalne `legacyBypass`. `/msg` i `/reply` nadal
-  nie są włączane. Przed przełączeniem istniejącej sieci przenieś wartości
-  `pm_disabled:*` i `bypass_pm:*` z autoryzowanej kopii.
-- `moderation.storage: mongo` na wszystkich sektorach i
-  `-Daisector.moderation.mongo=true` w Velocity włączają repozytorium
-  `network_bans` oraz powiadomienia po Netty. Do czasu migracji istniejących
-  banów pozostaw domyślną konfigurację. Kontrola wejścia nadal sprząta
-  snapshot transferowy w Redis w osobnej operacji.
-- `-Daisector.maintenance.mongo=true` w Velocity używa dokumentu
-  `network_settings/_id=maintenance-access` z polami `enabled` i `entries`
-  (UUID whitelisty). Przenieś istniejący stan i whitelistę przed
-  przełączeniem. Redis `maintenance_prepare` pozostaje w starym trybie;
-  w źródłach LastPlay nie ma jego konsumenta.
-- `backups.pending-storage: mongo` na wszystkich sektorach kolejkuje
-  odbiór ekwipunku w dokumencie `death_backups`. Przełączaj, gdy stara
-  kolejka `player:pending_backup:*` została rozliczona lub przeniesiona.
-  Układ nie nadpisuje starej kolejki. Przy niejednoznacznym przerwaniu
-  aplikacji rekord zachowuje pole `restore_consumer` do ręcznego
-  rozliczenia; kolejny login nie odtwarza go automatycznie.
-- `guilds.lock-storage: mongo` włącza Mongo zamiast Redis do blokowania
-  tworzenia terytorium, zmian gildii i przypisania członków. Przełącz
-  wszystkie Paper razem, gdy są zatrzymane. Blokada trzymana po awarii
-  nie wygasa automatycznie: w `guild_write_locks` pozostają klucz, właściciel
-  i czas uzyskania. Nie zwalniaj blokady, dopóki jej właściciel może
-  jeszcze zapisać dane.
-
-### Trwałe transfery i kopia offline bez Redis
-
-Przy zatrzymanej kopii offline ustaw na **wszystkich Paper**
-`sector-transfers.mongo-seams: true` i `backups.pending-storage: mongo`,
-a na Velocity `-Daisector.transfer.mongo-seams=true` i
-`-Daisector.locked-spawn=Spawn`. Wszystkie pluginy muszą używać aktualnej
-wersji i trybu `netty`. Przed zmianą opróżnij lub przenieś starą kolejkę
-backupów; domyślne konfiguracje niczego nie przełączają. Wersję proxy
-i wersje Paper zmieniaj razem: nowa telemetria rozróżnia obsługę samej
-granicy od obsługi wszystkich tras.
+Wszystkie sektory i proxy używają tej samej bazy MongoDB danego środowiska.
+`global-spawn.bootstrap-json` inicjuje globalny spawn tylko przy braku
+rekordu. Mongo obsługuje również przerwę, whitelistę, bany, preferencje PM,
+blokady gildii i oczekujące backupy. `/msg` i `/reply` nie są aktywowane.
 
 Magazyn `sector_transfers` obejmuje granicę GameWest–GameEast, respawn,
 przycisk wyjścia ze Spawnu, przejścia po odliczaniu i międzysektorowe
 teleporty administracyjne. Przy wznowieniu Velocity wybiera
 docelowy sektor aktywnego przejścia. Jeśli Paper nie potwierdzi zapisu
 identyfikatorem operacji w aktualnym pliku gracza, snapshot zostaje w
-Mongo i gracz nie dostaje go drugi raz. Przed wyłączeniem opcji trzeba
-rozliczyć wszystkie operacje `ROUTING` i `CLAIMED`.
+Mongo i gracz nie dostaje go drugi raz.
 
-`LASTPLAY.cmd` włącza ten zestaw w oddzielnej kopii opisanej
-w [WORKSPACE.md](WORKSPACE.md). Pluginy mają wtedy `redis.enabled: false`
-(Paper) i `-Daisector.redis.enabled=false` (Velocity), a ustawienia
-spawnu, administracja, przerwa, PM, backupy i blokady gildii używają
-MongoDB. Tryb zgodności Redis nadal jest dostępny dla starszych instalacji.
+`LASTPLAY.cmd` uruchamia oddzielną kopię opisaną w [WORKSPACE.md](WORKSPACE.md).
 
-W trybie bez Redis bezpośrednia zmiana backendu jest blokowana również
+Bezpośrednia zmiana backendu jest blokowana również
 na sektorach gry. Należy używać przejść i komend obsługiwanych przez
 Paper. Po awarii proxy o sektorze ponownego wejścia decyduje ostatnia
 operacja Mongo, także gdy zakończono ją przed zapisem preferencji w proxy.
 
-### Próba importu danych Redis na kopiach
-
-Zatrzymaj sektory i proxy obsługujące kopie, zachowaj kopie baz i uruchom
-instancje Redis oraz MongoDB tylko na `127.0.0.1`, na osobnych portach
-co najmniej `30000`. Użyj danych jednego środowiska; UUID offline nie
-są odpowiednikami UUID kont Mojang. Przykład z katalogu workspace:
-
-```powershell
-.\mvnw.cmd -B -ntp -DskipTests package
-java -cp aiSector/target/aiSector-2.0.0-SNAPSHOT.jar tools/runtime/ImportLastPlayRedis.java --preview 36381 37027 lastplay_migration_rehearsal
-```
-
-Jeśli Redis kopii jest chroniony, hasło przekazuje
-`LASTPLAY_MIGRATION_REDIS_PASSWORD`. Po sprawdzeniu podsumowania można
-użyć `--apply` **na tej samej kopii**. Narzędzie przenosi globalny
-spawn, whitelistę ze stanem przerwy, preferencje PM oraz aktywne bany.
-Zapisuje wyłącznie brakujące rekordy; ponowienie rozpoznaje wpisy już
-przeniesione. Konflikt w Mongo lub aktywna kolejka snapshotów/backupów
-blokuje import. Skopiowane światy i baza Mongo są osobnym wejściem
-próby; importer nie przenosi ich ani nie zapisuje nic do Redis.
+Przed przełączeniem istniejącej instalacji zweryfikuj dane na kopii.
+Jednorazowy importer ze starszej wersji pozostaje dostępny w historycznym
+[commicie `ab886e8`](https://github.com/BusioMeister/aiSector/tree/ab886e8).
+UUID offline nie są odpowiednikami UUID kont Mojang.
 
 ### Rozliczenie transferu na zatrzymanej kopii
 
 Zatrzymaj proxy i wszystkie sektory kopii. Uruchom wyłącznie jej Mongo
-na dedykowanym porcie jak w próbie importu. Raport pokazuje niezakończone
+na dedykowanym porcie od `30000` i użyj bazy `lastplay_migration_*`. Raport pokazuje niezakończone
 transfery, oczekujące backupy i blokady gildii, bez zawartości ekwipunku
 ani tokenów blokad:
 

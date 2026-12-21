@@ -29,8 +29,6 @@ public class GuildHomeTeleportWarmupTask {
                 targetSector,
                 5,
                 ai.aisector.utils.Messages.text("teleport.guild-arrived"),
-                "player:final_teleport_target:" + player.getUniqueId(),
-                60,
                 plugin
         );
     }

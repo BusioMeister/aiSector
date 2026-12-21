@@ -1,10 +1,6 @@
 package ai.aisector.guilds;
 
 import ai.aisector.SectorPlugin;
-import ai.aisector.database.RedisManager;
-import ai.aisector.shared.RedisChannels;
-import ai.aisector.shared.packet.GuildTagUpdatePacket;
-import ai.aisector.redis.packet.RedisPacketPublisher;
 import ai.aisector.user.User;
 import ai.aisector.user.UserManager;
 import org.bukkit.Bukkit;
@@ -23,16 +19,14 @@ public class GuildTagManager {
     private final Scoreboard scoreboard;
     private final Team greenTeam;
     private final Team redTeam;
-    private final RedisPacketPublisher packetPublisher;
     private enum Relation { SAME, ALLY, ENEMY, NONE }
 
-    public GuildTagManager(SectorPlugin plugin, UserManager userManager, GuildManager guildManager, RedisManager redisManager) {
+    public GuildTagManager(SectorPlugin plugin, UserManager userManager, GuildManager guildManager) {
         Bukkit.getLogger().info("[GuildTagManager] init");
 
         this.plugin = plugin;
         this.userManager = plugin.getUserManager();
         this.scoreboard = Bukkit.getScoreboardManager().getNewScoreboard();
-        this.packetPublisher = new RedisPacketPublisher(redisManager);  // <- DODAJ TO
         this.greenTeam = getOrCreateTeam("guild_green");
         this.greenTeam.setColor(org.bukkit.ChatColor.GREEN);
 
@@ -70,11 +64,11 @@ public class GuildTagManager {
 
     // Główna metoda – wołamy ją dla WIDZA
     public void updateTagsFor(Player viewer) {
-        if (plugin.usesNettyForSectorData() && !Bukkit.isPrimaryThread()) {
+        if (!Bukkit.isPrimaryThread()) {
             ai.aisector.utils.BukkitTaskScheduler.execute(plugin, () -> updateTagsFor(viewer));
             return;
         }
-        if (plugin.usesNettyForSectorData() && Bukkit.getPlayer(viewer.getUniqueId()) != viewer) return;
+        if (Bukkit.getPlayer(viewer.getUniqueId()) != viewer) return;
         User viewerUser = userManager.loadOrGetUser(viewer);
 
         List<String> playerData = new ArrayList<>();
@@ -92,19 +86,7 @@ public class GuildTagManager {
         }
 
         String[] playersArray = playerData.toArray(new String[0]);
-        if (plugin.usesNettyForSectorData()) {
-            // Both the viewer and the targets belong to this backend's scoreboard.
-            applyGuildTags(viewer, playersArray);
-            return;
-        }
-        GuildTagUpdatePacket packet = new GuildTagUpdatePacket(viewer.getUniqueId().toString(), playersArray);
-        String viewerName = viewer.getName();
-        packetPublisher.publishAsync(RedisChannels.PACKET, packet)
-                .exceptionally(error -> {
-                    plugin.getLogger().warning("Could not publish guild tag update for " + viewerName
-                            + ": " + error.getMessage());
-                    return null;
-                });
+        applyGuildTags(viewer, playersArray);
     }
     public void refreshAllOnline() {
         for (Player viewer : Bukkit.getOnlinePlayers()) {

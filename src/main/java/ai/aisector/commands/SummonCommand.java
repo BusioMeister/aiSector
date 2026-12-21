@@ -3,7 +3,6 @@ package ai.aisector.commands;
 import ai.aisector.utils.Messages;
 
 import ai.aisector.SectorPlugin;
-import ai.aisector.shared.RedisChannels;
 import ai.aisector.user.UserManager;
 import com.google.gson.JsonObject;
 import org.bukkit.Bukkit;
@@ -75,7 +74,7 @@ public class SummonCommand implements CommandExecutor {
 
         String adminUuid = admin.getUniqueId().toString();
         String payload = request.toString();
-        plugin.publishSectorNotice(ai.aisector.shared.net.SectorQuery.Kind.SUMMON_REQUEST, RedisChannels.SUMMON_REQUEST, payload)
+        plugin.publishSectorNotice(ai.aisector.shared.net.SectorQuery.Kind.SUMMON_REQUEST, payload)
                 .whenComplete((subscribers, error) -> BukkitTaskScheduler.execute(plugin, () -> {
                     Player onlineAdmin = Bukkit.getPlayer(java.util.UUID.fromString(adminUuid));
                     if (onlineAdmin == null) return;

@@ -2,7 +2,6 @@ package ai.aisector.guilds;
 
 import ai.aisector.SectorPlugin;
 import ai.aisector.database.MongoDBManager;
-import ai.aisector.shared.RedisChannels;
 import ai.aisector.user.User;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.model.Filters;
@@ -30,8 +29,7 @@ public class GuildManager {
 
     private void announceChange(String tag) {
         String sector = plugin.getConfig().getString("this-sector-name", "");
-        plugin.publishSectorNotice(ai.aisector.shared.net.SectorQuery.Kind.GUILD_CHANGED, CHANGE_CHANNEL,
-                sector + ":" + tag).exceptionally(error -> {
+        plugin.publishSectorNotice(ai.aisector.shared.net.SectorQuery.Kind.GUILD_CHANGED, sector + ":" + tag).exceptionally(error -> {
             plugin.getLogger().warning("Could not refresh guild " + tag + " on other sectors: " + error.getMessage());
             return null;
         });
@@ -497,7 +495,7 @@ public class GuildManager {
                     invalidation.addProperty("tag", key);
                     invalidation.addProperty("generation", generation);
                      plugin.publishSectorNotice(ai.aisector.shared.net.SectorQuery.Kind.GUILD_DELETED,
-                             RedisChannels.GUILD_DELETED, invalidation.toString()).exceptionally(error -> {
+                             invalidation.toString()).exceptionally(error -> {
                          plugin.getLogger().severe("Guild " + key + " was deleted but cache invalidation "
                                  + "could not be published: " + error.getMessage());
                          return null;

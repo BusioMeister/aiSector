@@ -9,9 +9,6 @@ public final class RuntimeConfigValidation {
     public static void validate(Map<String, Object> config) {
         String sector = text(config, "this-sector-name", "Sector1", 64, false);
         if (!sector.matches("[A-Za-z0-9_-]{1,64}")) invalid("this-sector-name");
-        text(config, "redis.host", "127.0.0.1", 253, false);
-        port(config, "redis.port", 6379);
-        text(config, "redis.password", "", 4096, true);
         String uri = text(config, "mongodb.uri", "mongodb://127.0.0.1:27017", 4096, false);
         if (!(uri.startsWith("mongodb://") || uri.startsWith("mongodb+srv://"))) invalid("mongodb.uri");
         String database = text(config, "mongodb.database", "users", 63, false);

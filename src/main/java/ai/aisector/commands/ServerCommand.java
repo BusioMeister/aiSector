@@ -4,12 +4,11 @@ package ai.aisector.commands;
 
 import ai.aisector.utils.Messages;
 import ai.aisector.SectorPlugin;
-import ai.aisector.shared.RedisChannels;
 import ai.aisector.shared.net.SectorQuery;
 import org.bukkit.command.*;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
-import org.json.JSONObject;
+import com.google.gson.JsonObject;
 import ai.aisector.utils.BukkitTaskScheduler;
 
 public class ServerCommand implements CommandExecutor {
@@ -29,12 +28,12 @@ public class ServerCommand implements CommandExecutor {
             sender.sendMessage(Messages.text("server-command.uzycie-vserver-przerwa")); return true;
         }
         String by = (sender instanceof Player) ? ((Player) sender).getName() : "Konsola";
-        JSONObject req = new JSONObject();
-        req.put("action", sub);
-        req.put("by", by);
-        req.put("countdown", sub.equals("on") ? 30 : 0);
+        JsonObject req = new JsonObject();
+        req.addProperty("action", sub);
+        req.addProperty("by", by);
+        req.addProperty("countdown", sub.equals("on") ? 30 : 0);
         String request = req.toString();
-        plugin.publishSectorNotice(SectorQuery.Kind.MAINTENANCE, RedisChannels.MAINTENANCE_TOGGLE, request)
+        plugin.publishSectorNotice(SectorQuery.Kind.MAINTENANCE, request)
                 .whenComplete((subscribers, error) -> BukkitTaskScheduler.execute(plugin, () -> {
                     if (sender instanceof Player player && !player.isOnline()) return;
                     if (error != null || subscribers == null || subscribers == 0) {

@@ -16,7 +16,6 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.event.world.WorldLoadEvent;
-import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -30,8 +29,8 @@ public class PlayerRespawnListener implements Listener {
     private final AtomicBoolean spawnRefreshRequested = new AtomicBoolean();
     private final AtomicLong lastRefreshWarningNanos = new AtomicLong();
     private record RespawnTransfer(Player player, String sector, Location destination,
-                                   Map<String, String> keys, DeathNotice notice) {}
-    private final Map<UUID, RespawnTransfer> pendingRespawns = new java.util.HashMap<>();
+                                   String target, String marker, DeathNotice notice) {}
+    private final java.util.Map<UUID, RespawnTransfer> pendingRespawns = new java.util.HashMap<>();
 
     public PlayerRespawnListener(SectorPlugin plugin, SectorManager sectorManager) {
         this.plugin = plugin;
@@ -121,11 +120,8 @@ public class PlayerRespawnListener implements Listener {
                 locationJson.addProperty("z", z);
                 locationJson.addProperty("yaw", yaw);
                 locationJson.addProperty("pitch", pitch);
-                Map<String, String> transferKeys = Map.of(
-                        "player:final_teleport_target:" + player.getUniqueId(), locationJson.toString(),
-                        "player:is_respawning:" + player.getUniqueId(), notice == null ? "true" : notice.marker());
                 pendingRespawns.put(player.getUniqueId(), new RespawnTransfer(player, targetSector,
-                        respawnLocation, transferKeys, notice));
+                        respawnLocation, locationJson.toString(), notice == null ? "true" : notice.marker(), notice));
             }
         } catch (RuntimeException exception) {
             showLocalNotice(player, notice);
@@ -142,7 +138,7 @@ public class PlayerRespawnListener implements Listener {
         try {
             // Capture the new, post-death inventory, never the old inventory cached on Spawn.
             String snapshot = plugin.getUserManager().serializePlayerDataForTransfer(player, transfer.destination());
-            sectorManager.transferAfterRespawn(player, transfer.sector(), snapshot, transfer.keys()).whenComplete((ignored, error) -> {
+            sectorManager.transferAfterRespawn(player, transfer.sector(), snapshot, transfer.target(), transfer.marker()).whenComplete((ignored, error) -> {
                 if (error != null) ai.aisector.utils.BukkitTaskScheduler.execute(plugin, () -> showLocalNotice(player, transfer.notice()));
             });
         } catch (RuntimeException error) {

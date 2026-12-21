@@ -3,11 +3,7 @@ package ai.aisector.commands;
 import ai.aisector.utils.Messages;
 
 import ai.aisector.SectorPlugin;
-import ai.aisector.database.RedisManager;
-import ai.aisector.redis.packet.RedisPacketPublisher;
-import ai.aisector.shared.RedisChannels;
 import ai.aisector.shared.net.SectorQuery;
-import ai.aisector.shared.packet.AlertPacket;
 import ai.aisector.utils.BukkitTaskScheduler;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
@@ -16,11 +12,9 @@ import org.bukkit.command.CommandSender;
 public class AlertCommand implements CommandExecutor {
 
     private final SectorPlugin plugin;
-    private final RedisManager redisManager;
 
     public AlertCommand(SectorPlugin plugin) {
         this.plugin = plugin;
-        this.redisManager = plugin.getRedisManager();
     }
 
     @Override
@@ -40,14 +34,7 @@ public class AlertCommand implements CommandExecutor {
             return true;
         }
         String formattedMessage = Messages.text("alert-command.format", message);
-        java.util.concurrent.CompletableFuture<Long> publication;
-        if (plugin.usesNettyForSectorData()) {
-            publication = plugin.publishSectorNotice(SectorQuery.Kind.ALERT, RedisChannels.PACKET, formattedMessage);
-        } else {
-            AlertPacket packet = new AlertPacket();
-            packet.message = formattedMessage;
-            publication = new RedisPacketPublisher(redisManager).publishAsync(RedisChannels.PACKET, packet);
-        }
+        var publication = plugin.publishSectorNotice(SectorQuery.Kind.ALERT, formattedMessage);
         publication.whenComplete((subscribers, error) -> BukkitTaskScheduler.execute(plugin, () -> {
             if (sender instanceof org.bukkit.entity.Player player && !player.isOnline()) return;
             if (error != null) {

@@ -21,16 +21,8 @@ public final class CoreCommand implements TabExecutor {
     public CoreCommand(SectorPlugin plugin) { this.plugin = plugin; }
 
     public void subscribe() {
-        if (plugin.usesNettyForSectorData()) {
-            plugin.onSectorNotice(SectorQuery.Kind.RELOAD_MESSAGES,
-                    request -> Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> reloadRemote(request)));
-            return;
-        }
-        plugin.getRedisManager().subscribe(new redis.clients.jedis.JedisPubSub() {
-            @Override public void onMessage(String channel, String request) {
-                if (Messages.RELOAD_CHANNEL.equals(channel)) reloadRemote(request);
-            }
-        }, Messages.RELOAD_CHANNEL);
+        plugin.onSectorNotice(SectorQuery.Kind.RELOAD_MESSAGES,
+                request -> Bukkit.getScheduler().runTaskAsynchronously(plugin, () -> reloadRemote(request)));
     }
 
     private void reloadRemote(String request) {
@@ -60,7 +52,7 @@ public final class CoreCommand implements TabExecutor {
                 BukkitTaskScheduler.execute(plugin, () -> sender.sendMessage(Messages.text("core.failed", error.getMessage())));
                 return;
             }
-            plugin.publishSectorNotice(SectorQuery.Kind.RELOAD_MESSAGES, Messages.RELOAD_CHANNEL, instance).whenComplete((count, error) ->
+            plugin.publishSectorNotice(SectorQuery.Kind.RELOAD_MESSAGES, instance).whenComplete((count, error) ->
                     BukkitTaskScheduler.execute(plugin, () -> sender.sendMessage(error == null
                             ? Messages.text("core.success") : Messages.text("core.local-only"))));
         });

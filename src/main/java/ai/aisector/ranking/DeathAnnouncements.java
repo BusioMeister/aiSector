@@ -37,7 +37,7 @@ public final class DeathAnnouncements {
                     + "|" + (playerKill ? CombatRanking.memberTag(plugin, killer) : "")
                     + "|" + (playerKill ? GuildIncognito.chatIdentity(plugin, killer) : "");
         }
-        plugin.publishSectorNotice(SectorQuery.Kind.DEATH, CHANNEL, message).whenComplete((subscribers, error) -> {
+        plugin.publishSectorNotice(SectorQuery.Kind.DEATH, message).whenComplete((subscribers, error) -> {
             // On a transport error the publish may already have reached subscribers. Avoid
             // repeating it when the result is uncertain.
             if (error != null) {

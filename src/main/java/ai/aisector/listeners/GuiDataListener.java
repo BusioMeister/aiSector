@@ -1,6 +1,5 @@
 package ai.aisector.listeners;
 
-import ai.aisector.shared.RedisChannels;
 import ai.aisector.sectors.Sector;
 import ai.aisector.sectors.SectorManager;
 import ai.aisector.utils.BukkitTaskScheduler;
@@ -16,13 +15,12 @@ import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.plugin.java.JavaPlugin;
-import redis.clients.jedis.JedisPubSub;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
-public class GuiDataListener extends JedisPubSub {
+public class GuiDataListener {
 
     private final JavaPlugin plugin;
     private final SectorManager sectorManager;
@@ -30,25 +28,6 @@ public class GuiDataListener extends JedisPubSub {
     public GuiDataListener(JavaPlugin plugin, SectorManager sectorManager) {
         this.plugin = plugin;
         this.sectorManager = sectorManager;
-    }
-
-    @Override
-    public void onPMessage(String pattern, String channel, String message) {
-        String channelPrefix = RedisChannels.GUI_DATA_RESPONSE_PREFIX;
-        if (channel == null || !channel.startsWith(channelPrefix) || message == null
-                || message.length() > 65_536) return;
-
-        UUID playerUUID;
-        try {
-            String uuidText = channel.substring(channelPrefix.length());
-            if (uuidText.length() != 36) return;
-            playerUUID = UUID.fromString(uuidText);
-        } catch (IllegalArgumentException exception) {
-            plugin.getLogger().warning("Ignoring GUI response with invalid player UUID in channel " + channel);
-            return;
-        }
-
-        deliver(playerUUID, null, message);
     }
 
     public void deliver(UUID playerUUID, Player expected, String message) {

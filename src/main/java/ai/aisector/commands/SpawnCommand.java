@@ -72,7 +72,7 @@ public class SpawnCommand implements CommandExecutor {
 
         new BaseTeleportWarmupTask(player, spawnLocation, spawnLocation.getWorld().getName(), targetSector, 5,
                 Messages.text("spawn-command.zostales-przeteleportowany-na-spawn"),
-                "player:final_teleport_target:" + player.getUniqueId(), 60, plugin)
+                plugin)
                 .start(player.hasPermission("aisector.command.spawn.instant"));
     }
 }

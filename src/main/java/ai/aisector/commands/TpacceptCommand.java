@@ -3,7 +3,6 @@ package ai.aisector.commands;
 import ai.aisector.utils.Messages;
 
 import ai.aisector.SectorPlugin;
-import ai.aisector.shared.RedisChannels;
 import ai.aisector.shared.net.SectorQuery;
 import ai.aisector.utils.BukkitTaskScheduler;
 import com.google.gson.JsonObject;
@@ -42,7 +41,7 @@ public class TpacceptCommand implements CommandExecutor {
         locationJson.addProperty("pitch", loc.getPitch());
         req.add("location", locationJson);
 
-        plugin.publishSectorNotice(SectorQuery.Kind.TPA_ACCEPT, RedisChannels.TPA_ACCEPT, req.toString()).whenComplete((subscribers, error) -> {
+        plugin.publishSectorNotice(SectorQuery.Kind.TPA_ACCEPT, req.toString()).whenComplete((subscribers, error) -> {
             if (error != null || subscribers == null || subscribers == 0) {
                 BukkitTaskScheduler.execute(plugin, () -> {
                     if (accepter.isOnline()) accepter.sendMessage(Messages.text("tpaccept-command.nie-udalo-sie-wyslac-akceptacji-tpa-przez"));

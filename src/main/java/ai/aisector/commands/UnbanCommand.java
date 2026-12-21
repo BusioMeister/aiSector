@@ -55,12 +55,7 @@ public final class UnbanCommand implements CommandExecutor {
     }
 
     private void removeBan(CommandSender sender, String key, boolean ip, String display) {
-        String hashKey = (ip ? "ban:ip:" : "ban:user:") + key;
-        String indexKey = ip ? "bans:ips" : "bans:users";
-        var removal = plugin.getNetworkBans() != null ? plugin.getNetworkBans().remove(ip ? "ip" : "user", key)
-                : plugin.getRedisManager().executeAsync(jedis -> {
-             return BanRedisScripts.remove(jedis, hashKey, indexKey, key);
-        });
+        var removal = plugin.getNetworkBans().remove(ip ? "ip" : "user", key);
         removal.whenComplete((removed, error) -> BukkitTaskScheduler.execute(plugin, () -> {
             if (sender instanceof org.bukkit.entity.Player player && !player.isOnline()) return;
             if (error != null) {

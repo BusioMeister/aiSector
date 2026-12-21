@@ -20,7 +20,7 @@ Linux/macOS: `sh build.sh`. Wrapper pobiera Maven; skrypt najpierw instaluje lok
 
 `build-support/` zawiera zgodny snapshot źródeł współdzielonych i nadrzędnego POM-u; nie wymaga trzeciego prywatnego repozytorium ani pobierania własnych artefaktów z Maven Central. `source-manifest.json` zapisuje hashe wejść publikacji. Przy zmianach wspólnego protokołu aktualizować oba repozytoria razem.
 
-Konfiguracja backendu: `src/main/resources/config.yml` to szablon bez sekretów. Skonfiguruj nazwę sektora, Redis/Mongo i właściwy forwarding w swoim środowisku. MySQL domyślnie wyłączony. `/spawn` publiczny, `/msg` i `/reply` nieaktywne; lokalny edytowalny invsee zachowany. Szczegóły zmian i ograniczenia: [RELEASE_NOTES.md](RELEASE_NOTES.md).
+Konfiguracja backendu: `src/main/resources/config.yml` to szablon bez sekretów. Skonfiguruj nazwę sektora, MongoDB, Netty/mTLS i forwarding. MySQL domyślnie wyłączony. `/spawn` publiczny, `/msg` i `/reply` nieaktywne; lokalny edytowalny invsee zachowany. [Konfiguracja układu sektorów](SECTOR_LAYOUT.md).
 
 ## Oryginalny opis projektu
 

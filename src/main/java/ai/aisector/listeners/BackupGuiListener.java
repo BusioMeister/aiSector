@@ -5,7 +5,6 @@ import ai.aisector.utils.PluginMenu;
 
 import ai.aisector.SectorPlugin;
 import ai.aisector.database.MongoDBManager;
-import ai.aisector.database.RedisManager;
 import ai.aisector.utils.InventorySerializer;
 import ai.aisector.utils.BukkitTaskScheduler;
 import com.mongodb.client.model.Filters;
@@ -29,7 +28,6 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import redis.clients.jedis.params.SetParams;
 
 public final class BackupGuiListener implements Listener {
     private static final int MAX_BACKUP_JSON_CHARS = 1_048_576;
@@ -40,12 +38,10 @@ public final class BackupGuiListener implements Listener {
     }
     private final SectorPlugin plugin;
     private final MongoDBManager mongoDBManager;
-    private final RedisManager redisManager;
 
-    public BackupGuiListener(SectorPlugin plugin, MongoDBManager mongoDBManager, RedisManager redisManager) {
+    public BackupGuiListener(SectorPlugin plugin, MongoDBManager mongoDBManager) {
         this.plugin = plugin;
         this.mongoDBManager = mongoDBManager;
-        this.redisManager = redisManager;
     }
 
     @EventHandler
@@ -256,8 +252,8 @@ public final class BackupGuiListener implements Listener {
     private void savePendingAfterRestore(UUID adminUuid, String adminName, String claimToken, ObjectId recordId, String targetName,
                                          UUID victimUuid, String inventoryData) {
         var backups = plugin.getPendingBackups();
-        var scheduled = backups == null ? storePendingBackupIfAbsent(victimUuid, inventoryData)
-                : backups.queueMarked(recordId, victimUuid, adminName, claimToken).thenAccept(status -> requireQueued(victimUuid, status));
+        var scheduled = backups.queueMarked(recordId, victimUuid, adminName, claimToken)
+                .thenAccept(status -> requireQueued(victimUuid, status));
         scheduled
                 .whenComplete((ignored, error) -> {
                     if (error != null) {
@@ -279,23 +275,14 @@ public final class BackupGuiListener implements Listener {
     private void saveOfflineBackup(UUID adminUuid, String adminName, String claimToken, ObjectId recordId, String targetName,
                                    UUID victimUuid, String inventoryData) {
         var backups = plugin.getPendingBackups();
-        var scheduled = backups != null
-                ? backups.queue(recordId, victimUuid, adminName, claimToken).thenAccept(status -> requireQueued(victimUuid, status))
-                : markRestoredAsync(recordId, adminName, claimToken).thenCompose(result -> {
-                    if (result == null || result.getModifiedCount() == 0) {
-                        return CompletableFuture.failedFuture(
-                                new IllegalStateException("Backup was already restored"));
-                    }
-                    // Commit the Mongo claim before making the payload visible to the joining player.
-                    return storePendingBackupIfAbsent(victimUuid, inventoryData);
-                 });
+        var scheduled = backups.queue(recordId, victimUuid, adminName, claimToken)
+                .thenAccept(status -> requireQueued(victimUuid, status));
         scheduled.whenComplete((result, error) -> {
             if (error == null) {
                 BukkitTaskScheduler.execute(plugin, () -> finishRestore(Bukkit.getPlayer(adminUuid), targetName));
                 return;
             }
             boolean pendingBackupExists = isPendingBackupExists(error);
-            if (pendingBackupExists && backups == null) rollbackRestoreMarker(recordId, adminName, claimToken);
             BukkitTaskScheduler.execute(plugin, () -> messageIfOnline(Bukkit.getPlayer(adminUuid), pendingBackupExists
                     ? Messages.text("backup-gui-listener.gracz-ma-juz-oczekujacy-backup-obecny-backup")
                     : Messages.text("backup-gui-listener.nie-udalo-sie-zakonczyc-przywracania-backupu-sprawdz")));
@@ -314,18 +301,6 @@ public final class BackupGuiListener implements Listener {
             case RECIPIENT_BUSY -> throw new PendingBackupExistsException(victim);
             case ALREADY_USED -> throw new IllegalStateException("Backup was already restored");
         }
-    }
-
-    private CompletableFuture<Void> storePendingBackupIfAbsent(UUID victimUuid, String inventoryData) {
-        String key = "player:pending_backup:" + victimUuid;
-        return redisManager.executeAsync(jedis -> jedis.set(key, inventoryData,
-                        SetParams.setParams().nx().ex(86400)))
-                .thenApply(status -> {
-                    if (!"OK".equals(status)) {
-                        throw new PendingBackupExistsException(victimUuid);
-                    }
-                    return null;
-                });
     }
 
     private void rollbackRestoreMarker(ObjectId recordId, String adminName, String claimToken) {

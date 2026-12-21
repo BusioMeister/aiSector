@@ -8,7 +8,7 @@ import com.google.gson.JsonParser;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Bounded parser for Redis-fed sector status data shown in the sector GUI. */
+/** Bounded parser for sector status data shown in the sector GUI. */
 record SectorGuiPayload(String name, boolean online, int players, String tps, int ramMb) {
     private static final int MAX_JSON_CHARS = 65_536;
     private static final int MAX_SECTORS = 128;

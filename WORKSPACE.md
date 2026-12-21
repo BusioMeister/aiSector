@@ -24,7 +24,7 @@ shared, tools i dokumentację do katalogu nadrzędnego dwóch klonów.
 
 ## Próba ręczna migracji Netty/Mongo na Windows
 
-Do przeglądu tej migracji pobierz gałąź `netty-migration` z obu repozytoriów
+Do przeglądu gotowej migracji pobierz gałąź `netty-migration` z obu repozytoriów
 (`git clone --branch netty-migration …`) przed odtworzeniem workspace.
 Następnie uruchom w katalogu nadrzędnym:
 
@@ -37,6 +37,12 @@ Launcher używa oddzielnej kopii w `run/lastplay-no-redis`. Uruchom
 Minecraft Java **26.3**: `127.0.0.1:25575`, panel:
 `http://127.0.0.1:8787`. Na tych samych portach może pracować tylko jedna
 kopia. Szczegóły wymagań są w odtworzonym `README.md`.
+
+JAR-y nie zawierają Jedis ani trybu zgodności. `/invsee` pozostaje lokalne
+i edytowalne; dawne zewnętrzne subskrypcje nie są częścią wydania. Papier
+ustawia border przy wejściu własnym mechanizmem, a proxy blokuje bezpośrednie
+zmiany backendu. Ten przegląd gry jest etapem przed wdrożeniem, niezależnym
+od ukończenia usuwania zależności w kodzie.
 
 1. `/sectorinfo`: trzy sektory online, każdy pokazuje TPS i RAM.
    Na Spawnie sprawdź, że `/server GameEast` jest zablokowane, po czym

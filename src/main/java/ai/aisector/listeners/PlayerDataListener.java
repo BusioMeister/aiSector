@@ -3,7 +3,6 @@ package ai.aisector.listeners;
 import ai.aisector.utils.Messages;
 
 import ai.aisector.SectorPlugin;
-import ai.aisector.database.RedisManager;
 import ai.aisector.shared.database.SectorTransfers;
 import ai.aisector.shared.net.SectorTransferRequest;
 import ai.aisector.guilds.Guild;
@@ -57,19 +56,10 @@ public class PlayerDataListener implements Listener {
 
     private record DurableArrival(SectorTransfers.Transfer transfer, UUID claim, boolean recovered, Location landing) {}
 
-    private static final String DELETE_IF_UNCHANGED_SCRIPT = "if redis.call('get', KEYS[1]) == ARGV[1] "
-            + "then return redis.call('del', KEYS[1]) else return 0 end";
-    private static final String CONSUME_SNAPSHOT_SCRIPT =
-            "if redis.call('get', KEYS[1]) ~= ARGV[1] then return 0 end; "
-            + "local owner = redis.call('get', KEYS[2]); "
-            + "if owner and string.sub(owner, -(string.len(ARGV[1])+1)) == ':' .. ARGV[1] then "
-            + "redis.call('del', KEYS[2]); end; return redis.call('del', KEYS[1])";
-
     private final SectorPlugin plugin;
     private final UserManager userManager;
     private final SectorManager sectorManager;
     private final WorldBorderManager borderManager;
-    private final RedisManager redisManager;
     private final Gson gson = new Gson();
     record PreparedLanding(String target, Location location) {
         boolean matches(String finalTarget) { return target.equals(finalTarget); }
@@ -83,7 +73,6 @@ public class PlayerDataListener implements Listener {
         this.userManager = plugin.getUserManager();
         this.sectorManager = plugin.getSectorManager();
         this.borderManager = plugin.getWorldBorderManager();
-        this.redisManager = plugin.getRedisManager();
     }
 
     @EventHandler(priority = EventPriority.HIGH)
@@ -154,20 +143,9 @@ public class PlayerDataListener implements Listener {
     }
 
     private CompletableFuture<String> previewTarget(UUID playerUuid) {
-        var seams = plugin.getDurableSeams();
-        if (seams == null) return redisTarget(playerUuid);
-        return seams.read(playerUuid).thenCompose(transfer -> {
-            if (transfer == null || !transfer.active() || transfer.phase() == SectorTransfers.Phase.PREPARED)
-                return redisTarget(playerUuid);
-            String target = transfer.phase() == SectorTransfers.Phase.ROUTING && isDurableDestination(transfer)
-                    && transfer.payload() != null ? transfer.payload().target() : null;
-            return CompletableFuture.completedFuture(target);
-        });
-    }
-
-    private CompletableFuture<String> redisTarget(UUID playerUuid) {
-        if (redisManager == null) return CompletableFuture.completedFuture(null);
-        return redisManager.executeAsync(jedis -> jedis.get("player:final_teleport_target:" + playerUuid));
+        return plugin.getDurableSeams().read(playerUuid).thenApply(transfer ->
+                transfer != null && transfer.phase() == SectorTransfers.Phase.ROUTING && isDurableDestination(transfer)
+                        && transfer.payload() != null ? transfer.payload().target() : null);
     }
 
     private static boolean isSurfaceTarget(com.google.gson.JsonObject target) {
@@ -212,28 +190,14 @@ public class PlayerDataListener implements Listener {
     }
 
     private CompletableFuture<JoinNetworkState> loadNetworkState(UUID playerUuid) {
-        var seams = plugin.getSeamLedger();
-        if (seams == null) return loadLegacyJoinState(playerUuid);
+        var seams = plugin.getDurableSeams();
         return seams.read(playerUuid).thenCompose(transfer -> {
             if (transfer == null || !transfer.active() || transfer.phase() == SectorTransfers.Phase.PREPARED)
-                return loadLegacyJoinState(playerUuid);
-            if (plugin.getDurableSeams() == null || !isDurableDestination(transfer))
+                return CompletableFuture.completedFuture(new JoinNetworkState(null, null, null, null, null, null));
+            if (!isDurableDestination(transfer))
                 throw new IllegalStateException("Backend does not own active transfer " + transfer.route().operation());
             return CompletableFuture.completedFuture(new JoinNetworkState(null, null, null, null, null,
                     new DurableArrival(transfer, null, false, null)));
-        });
-    }
-
-    private CompletableFuture<JoinNetworkState> loadLegacyJoinState(UUID playerUuid) {
-        if (redisManager == null) return CompletableFuture.completedFuture(new JoinNetworkState(null, null, null, null, null, null));
-        return redisManager.executeAsync(jedis -> {
-            var keys = new ArrayList<>(List.of("player:is_respawning:" + playerUuid, "player:data:" + playerUuid,
-                    "player:final_teleport_target:" + playerUuid, "player:force_sector_spawn:" + playerUuid));
-            boolean redisBackups = plugin.getPendingBackups() == null;
-            if (redisBackups) keys.add("player:pending_backup:" + playerUuid);
-            var values = jedis.mget(keys.toArray(String[]::new));
-            return new JoinNetworkState(values.get(0), values.get(1), values.get(2), values.get(3),
-                    redisBackups ? values.get(4) : null, null);
         });
     }
 
@@ -250,7 +214,7 @@ public class PlayerDataListener implements Listener {
             // 1) natychmiast lokalnie (żeby nie było “pustych tagów” po join)
             plugin.getGuildTagManager().applyLocalTagsNow(player);
 
-            // 2) po chwili pełny update dla gracza (pakiet/redis)
+            // 2) po chwili pełny update dla gracza (lokalnie)
             Bukkit.getScheduler().runTaskLater(plugin, () -> {
                 if (!isCurrentSession(player)) return;
                 plugin.getGuildTagManager().updateTagsFor(player);
@@ -343,6 +307,10 @@ public class PlayerDataListener implements Listener {
             }
             if (SectorTransferRequest.RETURN_TO_SPAWN.equals(route.exit())) {
                 finishJoinAt(player, state, restored, sectorManager.lockedSpawnLocation(), false, false);
+                return;
+            }
+            if (isLockedSpawnRecovery(route, state.finalTargetData())) {
+                finishJoinAt(player, state, restored, sectorManager.lockedSpawnLocation(), true, false);
                 return;
             }
         }
@@ -438,11 +406,20 @@ public class PlayerDataListener implements Listener {
         }
         boolean fixedSpawn = respawn || (sectorManager.isLockedSpawnBackend()
                 && (SectorTransferRequest.isAdminKind(route.exit()) || SectorTransferRequest.WARMUP.equals(route.exit())));
+        if (fixedSpawn && isLockedSpawnRecovery(route, payload.target())) {
+            claimDurableArrival(player, state, null, false);
+            return;
+        }
         if (target == null || (fixedSpawn ? !sectorManager.isLockedSpawnBackend() || target.has("seam")
                 : !target.has("seam") || !route.destination().equals(target.get("seam").getAsString()))
                 || !validArrival(locationFromJson(payload.target())))
             throw new IllegalArgumentException("Invalid durable destination for " + route.operation());
         claimDurableArrival(player, state, null, false);
+    }
+
+    private boolean isLockedSpawnRecovery(SectorTransfers.Route route, String target) {
+        return sectorManager.isLockedSpawnBackend() && SectorTransferRequest.WARMUP.equals(route.exit())
+                && SectorManager.LOCKED_SPAWN_RECOVERY_TARGET.equals(target);
     }
 
     private void resolveDurableGameLanding(Player player, JoinNetworkState state, com.google.gson.JsonObject target) {
@@ -594,7 +571,7 @@ public class PlayerDataListener implements Listener {
                  applyPersistentData(player, user);
                  if (restored != null) restored.flight().apply(player);
                   var persisted = state.durable() == null
-                          ? clearConsumedJoinKeys(player.getUniqueId(), state, consumedFinal, consumedForced)
+                          ? CompletableFuture.<Void>completedFuture(null)
                           : saveDurableArrival(player, state.durable(), restored);
                   var backupSave = plugin.getPendingBackups() == null ? null : SeamSaveReceipt.playerDataPath(player.getUniqueId());
                   persisted
@@ -624,7 +601,7 @@ public class PlayerDataListener implements Listener {
             ai.aisector.utils.AsyncTeleportHandoff.start(() -> player.teleportAsync(destination),
                     task -> BukkitTaskScheduler.execute(plugin, task), () -> isCurrentSession(player), complete,
                     error -> {
-                        plugin.getLogger().severe("Join teleport failed; Redis state retained for " + player.getUniqueId());
+                        plugin.getLogger().severe("Join teleport failed; transfer state retained for " + player.getUniqueId());
                         player.kickPlayer(Messages.text("player-data-listener.nie-udalo-sie-bezpiecznie-przywrocic-lokalizacji-polacz"));
                     });
     }
@@ -709,36 +686,6 @@ public class PlayerDataListener implements Listener {
 
     private static String backupReceipt(ai.aisector.shared.database.PendingBackups.Pickup pickup) {
         return pickup.backup().toHexString() + ":" + pickup.consumer();
-    }
-
-    private CompletableFuture<Void> clearConsumedJoinKeys(UUID playerUuid, JoinNetworkState state,
-                                       boolean consumedFinalTarget, boolean consumedForcedSector) {
-        if (redisManager == null) return CompletableFuture.completedFuture(null);
-        return redisManager.<Void>executeAsync(jedis -> {
-            if (state.respawning()) {
-                deleteIfUnchanged(jedis, "player:is_respawning:" + playerUuid, state.respawnMarker());
-            }
-            if (state.playerData() != null) {
-                String key = "player:data:" + playerUuid;
-                jedis.eval(CONSUME_SNAPSHOT_SCRIPT, List.of(key, key + ":request"), List.of(state.playerData()));
-            }
-            if (state.pendingBackup() != null) {
-                deleteIfUnchanged(jedis, "player:pending_backup:" + playerUuid, state.pendingBackup());
-            }
-            if (consumedFinalTarget && state.finalTargetData() != null) {
-                deleteIfUnchanged(jedis, "player:final_teleport_target:" + playerUuid,
-                        state.finalTargetData());
-            }
-            if (consumedForcedSector && state.forcedSector() != null) {
-                deleteIfUnchanged(jedis, "player:force_sector_spawn:" + playerUuid, state.forcedSector());
-            }
-            return null;
-        });
-    }
-
-    private void deleteIfUnchanged(redis.clients.jedis.Jedis jedis, String key, String expectedValue) {
-        jedis.eval(DELETE_IF_UNCHANGED_SCRIPT, Collections.singletonList(key),
-                Collections.singletonList(expectedValue));
     }
 
     private void applyPersistentData(Player player, User user) {

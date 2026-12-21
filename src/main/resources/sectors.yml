@@ -1,16 +1,22 @@
+locked-spawn:
+  sector: Spawn
+  spawn-world: world
+  game-world: world
+  game-sectors: [GameWest, GameEast]
+
 sectors:
-  Sector1:
-    minX: -200
-    maxX: 199
-    minZ: -200
-    maxZ: 199
-  Sector2:
+  Spawn:
+    minX: 2000
+    maxX: 2099
+    minZ: 2000
+    maxZ: 2099
+  GameWest:
     minX: -500
-    maxX: -201
-    minZ: -300
-    maxZ: 299
-  Sector3:
-    minX: 200
+    maxX: -1
+    minZ: -500
+    maxZ: 499
+  GameEast:
+    minX: 0
     maxX: 499
-    minZ: -300
-    maxZ: 299
+    minZ: -500
+    maxZ: 499

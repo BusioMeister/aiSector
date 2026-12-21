@@ -3,7 +3,6 @@ package ai.aisector.commands;
 import ai.aisector.utils.Messages;
 
 import ai.aisector.SectorPlugin;
-import ai.aisector.shared.RedisChannels;
 import com.google.gson.JsonObject;
 import org.bukkit.Bukkit;
 import org.bukkit.command.Command;
@@ -62,7 +61,7 @@ public class TpCommand implements CommandExecutor {
 
         sender.sendMessage(Messages.text("tp-command.przetwarzanie-prosby-o-teleportacje-do-gracza-na"));
         plugin.publishSectorNotice(ai.aisector.shared.net.SectorQuery.Kind.ADMIN_TP_REQUEST,
-                        RedisChannels.ADMIN_TP_REQUEST, request.toString())
+                        request.toString())
                 .whenComplete((subscribers, error) -> BukkitTaskScheduler.execute(plugin, () -> {
                     if (!admin.isOnline()) return;
                     if (error != null || subscribers == null || subscribers == 0) {

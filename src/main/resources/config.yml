@@ -1,5 +1,5 @@
 # Each Paper instance uses one sector name. Server addresses are configured on Velocity.
-this-sector-name: "Sector1"
+this-sector-name: "Spawn"
 
 # "*" blocks every player command during the 20-second PvP timer.
 # To block only selected commands, replace "*" with one rule per line.
@@ -13,38 +13,13 @@ guild:
     # Claims themselves do not change any blocks.
     paste-schematic: false
 
-redis:
-  enabled: true
-  host: "127.0.0.1"
-  port: 6379
-  password: ""
-
 mongodb:
   uri: "mongodb://127.0.0.1:27017"
   database: "users"
 
 global-spawn:
-  storage: "redis"
-  # For the initial Mongo database only, copy the verified global-spawn JSON here before switching.
+  # Optional seed for a new Mongo database; existing settings take precedence.
   bootstrap-json: ""
-
-private-messages:
-  storage: "redis"
-
-moderation:
-  storage: "redis"
-
-backups:
-  # Switch all sectors together after reconciling existing Redis pending backups.
-  pending-storage: "redis"
-
-sector-transfers:
-  # Must agree with -Daisector.transfer.mongo-seams=true on Velocity.
-  mongo-seams: false
-
-guilds:
-  # All Paper sectors must share one lock store.
-  lock-storage: "redis"
 
 # This database is unused by current features; enable only when configured.
 mysql:

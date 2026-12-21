@@ -2,7 +2,6 @@ package ai.aisector.commands;
 
 import ai.aisector.utils.Messages;
 
-import ai.aisector.database.RedisManager;
 import ai.aisector.shared.database.PrivateMessagePreferences;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
@@ -12,17 +11,11 @@ import org.bukkit.plugin.java.JavaPlugin;
 import ai.aisector.utils.BukkitTaskScheduler;
 
 public class WyjebaneCommand implements CommandExecutor {
-    private static final String TOGGLE_PRIVATE_MESSAGES_SCRIPT = "if redis.call('exists', KEYS[1]) == 1 "
-            + "then redis.call('del', KEYS[1]); return 0; "
-            + "else redis.call('set', KEYS[1], 'true'); return 1; end";
-
-    private final RedisManager redisManager;
     private final JavaPlugin plugin;
     private final PrivateMessagePreferences mongo;
 
-    public WyjebaneCommand(JavaPlugin plugin, RedisManager redisManager, PrivateMessagePreferences mongo) {
+    public WyjebaneCommand(JavaPlugin plugin, PrivateMessagePreferences mongo) {
         this.plugin = plugin;
-        this.redisManager = redisManager;
         this.mongo = mongo;
     }
 
@@ -33,10 +26,7 @@ public class WyjebaneCommand implements CommandExecutor {
             return true;
         }
         Player player = (Player) sender;
-        String uuid = player.getUniqueId().toString();
-        var result = mongo != null ? mongo.toggle(player.getUniqueId()) : redisManager.executeAsync(jedis -> ((Number) jedis.eval(TOGGLE_PRIVATE_MESSAGES_SCRIPT,
-                 java.util.Collections.singletonList("pm_disabled:" + uuid), java.util.Collections.emptyList()))
-                 .longValue() == 1L);
+        var result = mongo.toggle(player.getUniqueId());
         result.whenComplete((disabled, error) -> BukkitTaskScheduler.execute(plugin, () -> {
                     if (!player.isOnline()) return;
                     if (error != null) {

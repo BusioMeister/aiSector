@@ -29,8 +29,6 @@ public class TeleportWarmupTask {
                 targetServerName,
                 5,
                 ai.aisector.utils.Messages.text("teleport.arrived"),
-                "player:final_teleport_target:" + player.getUniqueId(),
-                60,
                 plugin
         );
     }

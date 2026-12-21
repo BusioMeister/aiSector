@@ -4,7 +4,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
-/** Strict, platform-independent validation for the shared Redis global-spawn record. */
+/** Strict, platform-independent validation for the shared global-spawn record. */
 public record GlobalSpawnData(String sector, double x, double y, double z, float yaw, float pitch) {
     public static GlobalSpawnData parse(String json) {
         if (json == null || json.isBlank() || json.length() > 4_096) {

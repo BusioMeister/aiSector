@@ -1,8 +1,6 @@
 package ai.aisector.sectors;
 
 import ai.aisector.SectorPlugin;
-import ai.aisector.database.RedisManager;
-import ai.aisector.shared.RedisChannels;
 import ai.aisector.shared.database.SectorTransfers;
 import ai.aisector.shared.net.SectorQuery;
 import ai.aisector.shared.net.SectorTransferRequest;
@@ -21,40 +19,16 @@ import java.util.*;
 import java.util.concurrent.CompletableFuture;
 
 public class SectorManager {
-    private static final int MAX_TRANSFER_KEYS = 4;
-    private static final int MAX_TRANSFER_VALUE_CHARS = 2_097_152;
-    private static final String PUBLISH_TRANSFER_SCRIPT = "local count = tonumber(ARGV[1]); "
-            + "local ttl = tonumber(ARGV[2]); "
-            + "if redis.call('exists', KEYS[count + 1]) ~= 0 then return -1; end; "
-            + "for i = count + 2, count + 5, 2 do "
-            + "if redis.call('exists', KEYS[i]) ~= 0 and redis.call('exists', KEYS[i + 1]) ~= 0 "
-            + "then return -1 end; end; "
-             + "for i = 1, count do redis.call('setex', KEYS[i], ttl, ARGV[i + 2]); end; "
-             + "redis.call('setex', KEYS[count + 1], ttl, ARGV[count + 5]); "
-             + "if ARGV[count + 6] == 'netty' then return 1; end; "
-            + "local subscribers = redis.call('publish', ARGV[count + 3], ARGV[count + 4]); "
-            + "if subscribers == 0 then redis.call('del', KEYS[count + 1]); "
-            + "for i = 1, count do "
-            + "if redis.call('get', KEYS[i]) == ARGV[i + 2] then redis.call('del', KEYS[i]); end; "
-             + "end; end; return subscribers";
-    private static final String CANCEL_PENDING_NETTY_TRANSFER =
-            "local raw = redis.call('get', KEYS[1]); if not raw then return 0 end; "
-            + "local t = cjson.decode(raw); "
-            + "if t.id ~= ARGV[1] or t.state ~= 'pending' or t.transport ~= 'netty' then return 0 end; "
-            + "for key, value in pairs(t.entries) do "
-            + "if redis.call('get', key) == value then redis.call('del', key); end; end; "
-            + "return redis.call('del', KEYS[1]);";
-
+    public static final String LOCKED_SPAWN_RECOVERY_TARGET = "{\"lockedSpawn\":true}";
     private final SectorPlugin plugin;
-    private final RedisManager redisManager;
     private final Map<String, Sector> sectors = new HashMap<>();
     private SpawnLayout spawnLayout;
     private SeamChunkWarmer seamChunkWarmer;
 
-    public SectorManager(SectorPlugin plugin, RedisManager redisManager) {
+    public SectorManager(SectorPlugin plugin) {
         this.plugin = plugin;
-        this.redisManager = redisManager;
         loadSectorsFromFile();
+        if (spawnLayout == null) throw new IllegalStateException("LastPlay requires the locked Spawn sector layout");
     }
     public void loadSectorsFromFile() {
         File file = new File(plugin.getDataFolder(), "sectors.yml");
@@ -253,10 +227,7 @@ public class SectorManager {
             return CompletableFuture.failedFuture(new IllegalStateException("Player is not on locked spawn"));
         var exit = chooseSpawnExit();
         var snapshot = plugin.getUserManager().serializePlayerDataForTransfer(player, player.getLocation());
-        if (plugin.getDurableSeams() != null)
-            return transferDurable(player, exit.sector(), snapshot, null, exit.targetJson(), "spawn-button", null);
-        return transferPlayerAsync(player, exit.sector(), snapshot,
-                 Map.of("player:final_teleport_target:" + player.getUniqueId(), exit.targetJson()), 60, "spawn-button", null);
+        return transferDurable(player, exit.sector(), snapshot, null, exit.targetJson(), "spawn-button", null);
     }
 
     public CompletableFuture<Void> returnAfterFailedRandomArrival(Player player, Sector failedSector) {
@@ -264,18 +235,8 @@ public class SectorManager {
             return CompletableFuture.failedFuture(new IllegalStateException("Not a locked-spawn game backend"));
         Location position = player.getLocation();
         String snapshot = plugin.getUserManager().serializePlayerDataForTransfer(player, position);
-        // Overwrite the old random target atomically with the back-transfer. Spawn resolves
-        // its own configured world spawn, so the source need not load that world's terrain.
-        Sector spawn = spawnLayout.spawn();
-        String target = new org.bson.Document("world", spawnLayout.spawnWorld())
-                .append("x", spawn.getMinX() + .5).append("y", 0).append("z", spawn.getMinZ() + .5).toJson();
-        return transferPlayerAsync(player, spawn.getName(), snapshot,
-                Map.of("player:final_teleport_target:" + player.getUniqueId(), target));
-    }
-
-    /** Stores a captured player snapshot off-thread, then requests the proxy transfer. */
-    public CompletableFuture<Void> transferPlayerAsync(Player player, String sectorId, String playerData) {
-        return transferPlayerAsync(player, sectorId, playerData, Collections.emptyMap());
+        return transferDurable(player, spawnLayout.spawn().getName(), snapshot, null, LOCKED_SPAWN_RECOVERY_TARGET,
+                SectorTransferRequest.WARMUP, null);
     }
 
     public CompletableFuture<Void> transferAcrossSeam(Player player, Sector destination, Location arrival,
@@ -284,22 +245,12 @@ public class SectorManager {
                 .append("x", arrival.getX()).append("y", arrival.getY()).append("z", arrival.getZ())
                 .append("yaw", arrival.getYaw()).append("pitch", arrival.getPitch())
                  .append("seam", destination.getName()).toJson();
-        if (plugin.getDurableSeams() != null) {
-            return transferDurable(player, destination.getName(), playerData, move, target, "-", null);
-        }
-        return transferPlayerAsync(player, destination.getName(), playerData,
-                 Map.of("player:final_teleport_target:" + player.getUniqueId(), target), 60, null, move);
+        return transferDurable(player, destination.getName(), playerData, move, target, "-", null);
     }
 
     public CompletableFuture<Void> transferAfterRespawn(Player player, String destination, String snapshot,
-                                                        Map<String, String> transferKeys) {
-        String source = plugin.getConfig().getString("this-sector-name", "");
-        if (plugin.getDurableSeams() == null
-                || !SectorTransferRequest.isRespawnRoute(source, destination, SectorTransferRequest.RESPAWN))
-            return transferPlayerAsync(player, destination, snapshot, transferKeys);
-        UUID uuid = player.getUniqueId();
-        return transferDurable(player, destination, snapshot, null, transferKeys.get("player:final_teleport_target:" + uuid),
-                SectorTransferRequest.RESPAWN, transferKeys.get("player:is_respawning:" + uuid));
+                                                        String target, String marker) {
+        return transferDurable(player, destination, snapshot, null, target, SectorTransferRequest.RESPAWN, marker);
     }
 
     private CompletableFuture<Void> transferDurable(Player player, String destination, String snapshot,
@@ -437,43 +388,22 @@ public class SectorManager {
                 });
     }
 
-    public CompletableFuture<Void> transferPlayerAsync(Player player, String sectorId, String playerData,
-                                                       Map<String, String> transferKeys) {
-        return transferPlayerAsync(player, sectorId, playerData, transferKeys, 60);
-    }
-
     public CompletableFuture<Void> transferToCoordinates(Player player, String destination, String snapshot, String target) {
-        String source = plugin.getConfig().getString("this-sector-name", "");
-        if (plugin.getDurableSeams() != null && !isLockedSpawnBackend()
-                && SectorTransferRequest.isDurableWarmup(source, destination, SectorTransferRequest.WARMUP))
-            return transferDurable(player, destination, snapshot, null, target, SectorTransferRequest.WARMUP, null);
-        return transferPlayerAsync(player, destination, snapshot, Map.of("player:final_teleport_target:" + player.getUniqueId(), target));
-    }
-
-    public CompletableFuture<Void> transferPlayerAsync(Player player, String sectorId, String playerData,
-                                                       Map<String, String> transferKeys, int ttlSeconds) {
-        return transferPlayerAsync(player, sectorId, playerData, transferKeys, ttlSeconds, null, null);
+        return transferDurable(player, destination, snapshot, null, target, SectorTransferRequest.WARMUP, null);
     }
 
     /** Called only after a home, guild-home or accepted TPA route completes its warmup. */
-    public CompletableFuture<Void> transferAfterTeleportWarmup(Player player, String sectorId, String playerData,
-                                                               String key, String target, int ttlSeconds) {
-        String spawnExit = null;
+    public CompletableFuture<Void> transferAfterTeleportWarmup(Player player, String destination, String snapshot, String target) {
+        String route = SectorTransferRequest.WARMUP;
         if (isLockedSpawnBackend()) {
             var location = org.bson.Document.parse(target);
-            if (!key.equals("player:final_teleport_target:" + player.getUniqueId())
-                    || !isValidSpawnWarmupTarget(sectorId, location)
-                    || !insideLockedSpawn(player.getLocation())) {
+            if (!isValidSpawnWarmupTarget(destination, location) || !insideLockedSpawn(player.getLocation())) {
                 player.sendMessage(Messages.text("sector-manager.cel-teleportacji-nie-nalezy-do-sektora-gry"));
                 return CompletableFuture.failedFuture(new IllegalArgumentException("Invalid Spawn warmup target"));
             }
-            spawnExit = "spawn-warmup";
+            route = "spawn-warmup";
         }
-        String source = plugin.getConfig().getString("this-sector-name", "");
-        String route = spawnExit == null ? SectorTransferRequest.WARMUP : spawnExit;
-        if (plugin.getDurableSeams() != null && SectorTransferRequest.isDurableWarmup(source, sectorId, route))
-            return transferDurable(player, sectorId, playerData, null, target, route, null);
-        return transferPlayerAsync(player, sectorId, playerData, Map.of(key, target), ttlSeconds, spawnExit, null);
+        return transferDurable(player, destination, snapshot, null, target, route, null);
     }
 
     private boolean isValidSpawnWarmupTarget(String sectorId, org.bson.Document location) {
@@ -485,137 +415,10 @@ public class SectorManager {
                 && sector.isInside((int) Math.floor(x.doubleValue()), (int) Math.floor(z.doubleValue())));
     }
 
-    private CompletableFuture<Void> transferPlayerAsync(Player player, String sectorId, String playerData,
-                                                         Map<String, String> transferKeys, int ttlSeconds, String spawnExit,
-                                                         org.bukkit.event.player.PlayerMoveEvent initialSeamMove) {
-        Objects.requireNonNull(player, "player");
-        if (isLockedSpawnBackend() && spawnExit == null) {
-            player.sendMessage(Messages.text("sector-manager.uzyj-przycisku-domu-bazy-gildii-albo-zaakceptowanego"));
-            return CompletableFuture.failedFuture(new IllegalStateException("Missing authorized Spawn exit route"));
-        }
-        if (redisManager == null)
-            return CompletableFuture.failedFuture(new IllegalStateException("This legacy route is unavailable without Redis"));
-        if (sectorId == null || !sectorId.matches("[A-Za-z0-9_-]{1,64}")) {
-            return CompletableFuture.failedFuture(new IllegalArgumentException("Invalid sector name"));
-        }
-        Objects.requireNonNull(transferKeys, "transferKeys");
-        if (ttlSeconds <= 0) {
-            return CompletableFuture.failedFuture(new IllegalArgumentException("Transfer TTL must be positive"));
-        }
-
-        UUID playerUuid = player.getUniqueId();
-        if (transferKeys.size() > MAX_TRANSFER_KEYS
-                || (playerData != null && playerData.length() > MAX_TRANSFER_VALUE_CHARS)) {
-            return CompletableFuture.failedFuture(new IllegalArgumentException("Transfer payload exceeds limits"));
-        }
-        for (Map.Entry<String, String> entry : transferKeys.entrySet()) {
-            String key = entry.getKey();
-            String value = entry.getValue();
-            if (key == null || value == null || value.length() > MAX_TRANSFER_VALUE_CHARS
-                    || !isAllowedTransferKey(playerUuid, key)) {
-                return CompletableFuture.failedFuture(new IllegalArgumentException("Invalid transfer metadata"));
-            }
-        }
-        if ((long) (playerData == null ? 0 : playerData.length())
-                + transferKeys.values().stream().mapToLong(String::length).sum()
-                > MAX_TRANSFER_VALUE_CHARS) {
-            return CompletableFuture.failedFuture(new IllegalArgumentException("Total transfer payload exceeds limit"));
-        }
-        String playerName = player.getName();
-        String sourceSector = plugin.getConfig().getString("this-sector-name", "");
-        UUID transferId = UUID.randomUUID();
-        var request = new SectorTransferRequest(playerUuid, sectorId, spawnExit == null ? "-" : spawnExit, transferId);
-        boolean netty = plugin.usesNettyForSectorData();
-        String transferKey = "player:sector_transfer:" + playerUuid;
-        String transport = netty ? "netty" : "redis";
-        Map<String, String> keysToWrite = new HashMap<>(transferKeys);
-        CompletableFuture<Void> result = plugin.getUserManager().prepareTransferProfileAsync(player, initialSeamMove, transferId)
-                 .thenCompose(saved -> redisManager.executeAsync(jedis -> {
-            List<String> keys = new ArrayList<>();
-            List<String> arguments = new ArrayList<>();
-            if (playerData != null) {
-                keys.add("player:data:" + playerUuid);
-                arguments.add(playerData);
-            }
-            keysToWrite.forEach((key, value) -> {
-                keys.add(key);
-                arguments.add(value);
-            });
-            arguments.add(0, Integer.toString(keys.size()));
-            arguments.add(1, Integer.toString(ttlSeconds));
-            arguments.add(RedisChannels.SECTOR_TRANSFER);
-             arguments.add(request.encode());
-            Map<String, String> snapshotKeys = new HashMap<>(keysToWrite);
-            if (playerData != null) snapshotKeys.put("player:data:" + playerUuid, playerData);
-             arguments.add(new org.bson.Document("id", transferId.toString()).append("source", sourceSector)
-                     .append("destination", sectorId).append("exit", request.exit()).append("transport", transport)
-                     .append("state", "pending").append("entries", snapshotKeys).toJson());
-             arguments.add(transport);
-             keys.add(transferKey);
-            for (String target : List.of("player:final_teleport_target:", "player:force_sector_spawn:")) {
-                keys.add(target + playerUuid);
-                keys.add(target + playerUuid + ":request");
-            }
-            return ((Number) jedis.eval(PUBLISH_TRANSFER_SCRIPT, keys, arguments)).longValue();
-         })).thenCompose(staged -> {
-             if (staged > 0) {
-                 return netty ? dispatchNettyTransfer(player, request, transferKey) : CompletableFuture.completedFuture(null);
-             }
-             BukkitTaskScheduler.execute(plugin, () -> plugin.getUserManager().abortSectorTransfer(player, transferId));
-             return CompletableFuture.failedFuture(new IllegalStateException(staged == 0
-                    ? "No proxy is subscribed to sector transfers" : "Previous sector transfer is still active"));
-        });
-
-        result.whenComplete((ignored, error) -> {
-            if (error == null) return;
-            boolean scheduled = BukkitTaskScheduler.execute(plugin, () -> {
-                plugin.getLogger().warning("Could not transfer " + playerName + " to " + sectorId
-                        + ": " + error.getMessage());
-                if (player.isOnline() && Bukkit.getPlayer(playerUuid) == player) {
-                    player.sendMessage(Messages.text("sector-manager.transfer-nie-powiodl-sie-jesli-polaczenie-nie"));
-                }
-            });
-            if (!scheduled) {
-                plugin.getLogger().warning("Transfer failed during shutdown for " + playerUuid);
-            }
-        });
-         return result;
-     }
-
-    private CompletableFuture<Void> dispatchNettyTransfer(Player player, SectorTransferRequest request, String transferKey) {
-        return plugin.querySector(SectorQuery.Kind.SECTOR_TRANSFER, request.encode()).<Void>thenApply(reply -> {
-            if (!"dispatched".equals(reply)) throw new IllegalStateException("Proxy rejected the staged sector transfer");
-            return null;
-        }).exceptionallyCompose(error -> redisManager.executeAsync(jedis ->
-                ((Number) jedis.eval(CANCEL_PENDING_NETTY_TRANSFER, List.of(transferKey),
-                        List.of(request.operation().toString()))).longValue())
-                .handle((removed, rollbackError) -> {
-                    if (rollbackError != null) {
-                        plugin.getLogger().warning("Could not check the pending transfer before releasing "
-                                + request.player() + ": " + rollbackError.getMessage());
-                    } else if (removed == 1L) {
-                        BukkitTaskScheduler.execute(plugin, () -> plugin.getUserManager().abortSectorTransfer(player, request.operation()));
-                    }
-                    return null;
-                }).thenCompose(ignored -> CompletableFuture.failedFuture(error)));
-    }
-
     static String normalizeSectorName(String name) {
         return name == null ? null : name.trim().toLowerCase(Locale.ROOT);
     }
 
-    static boolean isAllowedTransferKey(UUID playerUuid, String key) {
-        return playerUuid != null && key != null
-                && (key.equals("player:final_teleport_target:" + playerUuid)
-                || key.equals("player:is_respawning:" + playerUuid));
-    }
-
-    // 🔥 TUTAJ JEST BRAKUJĄCA METODA 🔥
-    /**
-     * Oblicza odległość gracza do najbliższej krawędzi sektora, w którym się znajduje.
-     * @param location Aktualna lokalizacja gracza.
-     * @return Odległość w blokach do najbliższej granicy.
-     */
     public double distanceToClosestBorder(Location location) {
         Sector sector = getSector(location.getBlockX(), location.getBlockZ());
         if (sector == null) {

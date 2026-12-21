@@ -54,7 +54,7 @@ public class SetSpawnSectorCommand implements CommandExecutor {
 
         plugin.getGlobalSpawn().write(spawnData.toJson())
                  .whenComplete((result, error) -> {
-                     if (error == null && plugin.usesNettyForSectorData()) {
+                     if (error == null) {
                          plugin.querySector(ai.aisector.shared.net.SectorQuery.Kind.GLOBAL_SPAWN_CHANGED, "changed")
                                  .exceptionally(noticeError -> {
                                      plugin.getLogger().warning("Could not announce new global spawn: " + noticeError.getMessage());
