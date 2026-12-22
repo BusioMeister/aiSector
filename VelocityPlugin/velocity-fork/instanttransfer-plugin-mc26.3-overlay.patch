@@ -1,0 +1,752 @@
+diff --git a/backend-agent/spigot/src/main/java/fr/cupcode/instanttransfer/agent/AgentPlugin.java b/backend-agent/spigot/src/main/java/fr/cupcode/instanttransfer/agent/AgentPlugin.java
+index 79ccf93..663c032 100644
+--- a/backend-agent/spigot/src/main/java/fr/cupcode/instanttransfer/agent/AgentPlugin.java
++++ b/backend-agent/spigot/src/main/java/fr/cupcode/instanttransfer/agent/AgentPlugin.java
+@@ -149,7 +149,6 @@ public final class AgentPlugin extends JavaPlugin implements PluginMessageListen
+                 try {
+                     UUID uuid = UUID.fromString(parts[0]);
+                     String fromServer = parts[1];
+-                    new AgentAPI().grantArrivalFlight(uuid, (int) ConfigValue.getFallGraceTicks());
+                     EventFire.firePlayerArrive(uuid, fromServer);
+                 } catch (IllegalArgumentException e) {
+                     getLogger().warning("[COORD] bad arrival payload: " + msg + " - " + e.getMessage());
+diff --git a/proxy-plugin/src/main/java/fr/cupcode/instanttransfer/packet/EntityIdRemapper.java b/proxy-plugin/src/main/java/fr/cupcode/instanttransfer/packet/EntityIdRemapper.java
+index 2451689..842a8ca 100644
+--- a/proxy-plugin/src/main/java/fr/cupcode/instanttransfer/packet/EntityIdRemapper.java
++++ b/proxy-plugin/src/main/java/fr/cupcode/instanttransfer/packet/EntityIdRemapper.java
+@@ -16,7 +16,6 @@ import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerAt
+ import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerCamera;
+ import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerDamageEvent;
+ import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerDestroyEntities;
+-import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityAnimation;
+ import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityEffect;
+ import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityEquipment;
+ import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityHeadLook;
+@@ -28,7 +27,6 @@ import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEn
+ import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityStatus;
+ import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityTeleport;
+ import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityVelocity;
+-import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerHurtAnimation;
+ import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerPluginMessage;
+ import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerRemoveEntityEffect;
+ import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerScoreboardObjective;
+@@ -67,7 +65,7 @@ public final class EntityIdRemapper implements PacketListener {
+ 
+     private static final EnumSet<PacketType.Play.Server> SEND_TRACKED = EnumSet.of(
+             PacketType.Play.Server.PLUGIN_MESSAGE,
+-            PacketType.Play.Server.ENTITY_STATUS,
++            PacketType.Play.Server.ENTITY_STATUS, PacketType.Play.Server.ENTITY_VELOCITY,
+             PacketType.Play.Server.ENTITY_EFFECT, PacketType.Play.Server.REMOVE_ENTITY_EFFECT,
+             PacketType.Play.Server.UPDATE_ATTRIBUTES, PacketType.Play.Server.HURT_ANIMATION,
+             PacketType.Play.Server.DAMAGE_EVENT, PacketType.Play.Server.ENTITY_ANIMATION,
+@@ -142,13 +140,12 @@ public final class EntityIdRemapper implements PacketListener {
+                 remapSend(event, w.getEntityId(), w::setEntityId, state);
+ 
+             } else if (type == PacketType.Play.Server.UPDATE_ATTRIBUTES) {
+-                WrapperPlayServerUpdateAttributes w = new WrapperPlayServerUpdateAttributes(event);
+-                remapSend(event, w.getEntityId(), w::setEntityId, state);
++                RawEntityIdRewriter.rewriteSelfId((ByteBuf) event.getByteBuf(), state);
+ 
+             } else if (type == PacketType.Play.Server.HURT_ANIMATION) {
+-                if (irrelevantByPeek(event, state, movementOffset(event, state))) return;
+-                WrapperPlayServerHurtAnimation w = new WrapperPlayServerHurtAnimation(event);
+-                remapSend(event, w.getEntityId(), w::setEntityId, state);
++                // Change only the entity ID. Parsing the yaw through the wrapper can
++                // advance the shared buffer before failing and truncate the packet.
++                RawEntityIdRewriter.rewriteSelfId((ByteBuf) event.getByteBuf(), state);
+ 
+             } else if (type == PacketType.Play.Server.DAMAGE_EVENT) {
+                 WrapperPlayServerDamageEvent w = new WrapperPlayServerDamageEvent(event);
+@@ -167,9 +164,7 @@ public final class EntityIdRemapper implements PacketListener {
+                 }
+ 
+             } else if (type == PacketType.Play.Server.ENTITY_ANIMATION) {
+-                if (irrelevantByPeek(event, state, movementOffset(event, state))) return;
+-                WrapperPlayServerEntityAnimation w = new WrapperPlayServerEntityAnimation(event);
+-                remapSend(event, w.getEntityId(), w::setEntityId, state);
++                RawEntityIdRewriter.rewriteSelfId((ByteBuf) event.getByteBuf(), state);
+ 
+             } else if (type == PacketType.Play.Server.ENTITY_METADATA) {
+                 // Raw rewrite: PE 2.13.0's V_1_21_4 metadata registry is incomplete (type id 32
+@@ -178,9 +173,9 @@ public final class EntityIdRemapper implements PacketListener {
+                 RawEntityIdRewriter.rewriteSelfId((ByteBuf) event.getByteBuf(), state);
+ 
+             } else if (type == PacketType.Play.Server.ENTITY_EQUIPMENT) {
+-                if (irrelevantByPeek(event, state, movementOffset(event, state))) return;
+-                WrapperPlayServerEntityEquipment w = new WrapperPlayServerEntityEquipment(event);
+-                remapSend(event, w.getEntityId(), w::setEntityId, state);
++                // Minecraft 26.3: the equipment wrapper can read the wrong sliced offset
++                // and leave a truncated packet. Change only the leading entity ID.
++                RawEntityIdRewriter.rewriteSelfId((ByteBuf) event.getByteBuf(), state);
+ 
+             } else if (type == PacketType.Play.Server.SET_PASSENGERS) {
+                 WrapperPlayServerSetPassengers w = new WrapperPlayServerSetPassengers(event);
+@@ -215,25 +210,16 @@ public final class EntityIdRemapper implements PacketListener {
+                 RawEntityIdRewriter.rewriteSelfId((ByteBuf) event.getByteBuf(), state);
+ 
+             } else if (type == PacketType.Play.Server.ENTITY_HEAD_LOOK) {
+-                if (irrelevantByPeek(event, state, movementOffset(event, state))) return;
+-                WrapperPlayServerEntityHeadLook w = new WrapperPlayServerEntityHeadLook(event);
+-                remapSend(event, w.getEntityId(), w::setEntityId, state);
+-
+-            } else if (type == PacketType.Play.Server.ENTITY_ROTATION) {
+-                if (irrelevantByPeek(event, state, movementOffset(event, state))) return;
+-                WrapperPlayServerEntityRotation w = new WrapperPlayServerEntityRotation(event);
+-                remapSend(event, w.getEntityId(), w::setEntityId, state);
+-
+-            } else if (type == PacketType.Play.Server.ENTITY_RELATIVE_MOVE) {
+-                if (irrelevantByPeek(event, state, movementOffset(event, state))) return;
+-                WrapperPlayServerEntityRelativeMove w = new WrapperPlayServerEntityRelativeMove(event);
+-                remapSend(event, w.getEntityId(), w::setEntityId, state);
++                // The local player computes its own head yaw. Forward other players' head yaw
++                // byte-for-byte; never guess an entity id from the one-byte angle.
++                return;
+ 
+-            } else if (type == PacketType.Play.Server.ENTITY_RELATIVE_MOVE_AND_ROTATION) {
+-                if (irrelevantByPeek(event, state, movementOffset(event, state))) return;
+-                WrapperPlayServerEntityRelativeMoveAndRotation w =
+-                        new WrapperPlayServerEntityRelativeMoveAndRotation(event);
+-                remapSend(event, w.getEntityId(), w::setEntityId, state);
++            } else if (type == PacketType.Play.Server.ENTITY_ROTATION
++                    || type == PacketType.Play.Server.ENTITY_RELATIVE_MOVE
++                    || type == PacketType.Play.Server.ENTITY_RELATIVE_MOVE_AND_ROTATION) {
++                // Relative movement has a different payload in 26.3. Never re-encode it just
++                // to change the leading entity id (observed truncated move_entity_pos packets).
++                RawEntityIdRewriter.rewriteSelfId((ByteBuf) event.getByteBuf(), state);
+ 
+             } else if (type == PacketType.Play.Server.SPAWN_ENTITY) {
+                 // Do NOT rewrite SPAWN_ENTITY - backend assigns new entity IDs for mobs/items/etc.
+@@ -241,15 +227,12 @@ public final class EntityIdRemapper implements PacketListener {
+                 // Rewriting would incorrectly change mob/item entity IDs if they collide with backendEntityId.
+             } else if (type == PacketType.Play.Server.DESTROY_ENTITIES) {
+                 WrapperPlayServerDestroyEntities w = new WrapperPlayServerDestroyEntities(event);
+-                int[] ids = w.getEntityIds();
+-                boolean changed = false;
+-                for (int i = 0; i < ids.length; i++) {
+-                    if (ids[i] == state.backendEntityId()) {
+-                        ids[i] = state.clientEntityId();
+-                        changed = true;
+-                    }
+-                }
+-                if (changed) {
++                int[] original = w.getEntityIds();
++                int[] ids = java.util.Arrays.stream(original)
++                        .filter(id -> id != state.backendEntityId() && id != state.clientEntityId()).toArray();
++                if (ids.length == 0) {
++                    event.setCancelled(true);
++                } else if (ids.length != original.length) {
+                     w.setEntityIds(ids);
+                     event.markForReEncode(true);
+                 }
+@@ -305,11 +288,6 @@ public final class EntityIdRemapper implements PacketListener {
+             return;
+         }
+         event.setCancelled(true); // synthetic proxy->plugin signal, never meant for the client
+-        // The patch writes this message BEFORE relaying anything from the new backend: from here
+-        // on, incoming traffic is the new server's (late old-server packets can no longer occur).
+-        state.markNewServerTalking();
+-        purgeStaleScoreboard(user, state);
+-        purgeStaleEntities(user, state);
+         String payload = new String(w.getData(), StandardCharsets.UTF_8);
+         if (!verifyIdsHmac(payload, state)) {
+             return;
+@@ -336,12 +314,23 @@ public final class EntityIdRemapper implements PacketListener {
+         try {
+             clientId = Integer.parseInt(parts[0]);
+             backendId = Integer.parseInt(parts[1]);
+-            state.entityIds(clientId, backendId);
+-            if (parts.length >= 3) {
+-                // The new backend's gamemode: applied on arrival (release), since the client no longer
+-                // learns it from JoinGame/Respawn.
+-                state.pendingGamemode(Integer.parseInt(parts[2]));
++            int mode = parts.length >= 3 ? Integer.parseInt(parts[2]) : -1;
++            if (parts.length == 4 && "init".equals(parts[3])) {
++                state.entityIds(clientId, backendId);
++                if (config.debug()) logger.info("[InstantTransfer] reserved self entity ID for {}: client={} backend={}",
++                        user.getName(), clientId, backendId);
++                return;
+             }
++            // A denied/failed PreConnect can never arm this guard. Only the actual cutoff between
++            // backends can turn live chunks into ghosts or make a teleport count as an arrival.
++            state.snapshotGhosts();
++            state.armGuard(System.currentTimeMillis());
++            state.resetPeekProbes();
++            state.markNewServerTalking();
++            purgeStaleScoreboard(user, state);
++            purgeStaleEntities(user, state);
++            state.entityIds(clientId, backendId);
++            state.pendingGamemode(mode);
+         } catch (NumberFormatException e) {
+             logger.warn("[InstantTransfer] bad ids payload: {}", payload);
+             return;
+diff --git a/proxy-plugin/src/main/java/fr/cupcode/instanttransfer/packet/RawEntityIdRewriter.java b/proxy-plugin/src/main/java/fr/cupcode/instanttransfer/packet/RawEntityIdRewriter.java
+index 96fc321..81f9f0b 100644
+--- a/proxy-plugin/src/main/java/fr/cupcode/instanttransfer/packet/RawEntityIdRewriter.java
++++ b/proxy-plugin/src/main/java/fr/cupcode/instanttransfer/packet/RawEntityIdRewriter.java
+@@ -22,6 +22,28 @@ final class RawEntityIdRewriter {
+ 
+     private RawEntityIdRewriter() {}
+ 
++    /** PacketEvents 2.14 Velocity has already consumed the packet type before listeners run. */
++    static boolean rewriteSelfId(ByteBuf buf, SwitchState state) {
++        int start = buf.readerIndex();
++        int[] id = varIntSpan(buf, start);
++        if (id == null || readVarInt(buf, start) != state.backendEntityId()) return false;
++        byte[] original = snapshot(buf, start, buf.writerIndex());
++        int oldLength = id[1] - start;
++        try {
++            int newLength = 1;
++            for (int value = state.clientEntityId(); (value & ~0x7F) != 0; value >>>= 7) newLength++;
++            buf.ensureWritable(Math.max(0, newLength - oldLength));
++            buf.writerIndex(start);
++            writeVarInt(buf, state.clientEntityId());
++            buf.writeBytes(original, oldLength, original.length - oldLength);
++            return true;
++        } catch (RuntimeException error) {
++            buf.setBytes(start, original);
++            buf.writerIndex(start + original.length);
++            return false;
++        }
++    }
++
+     /**
+      * Attempts an in-place rewrite backendId -> clientId.
+      *
+@@ -29,7 +51,7 @@ final class RawEntityIdRewriter {
+      *         wrapper owns it, so nothing re-encodes), false when untouched (id not ours,
+      *         unreadable, or any anomaly — original bytes restored).
+      */
+-    static boolean rewriteSelfId(ByteBuf buf, SwitchState state) {
++    static boolean rewriteLegacyBuffer(ByteBuf buf, SwitchState state) {
+         final int readerIndex = buf.readerIndex();
+         final int writerIndex = buf.writerIndex();
+         final byte[] original = snapshot(buf, readerIndex, writerIndex);
+@@ -139,4 +161,4 @@ final class RawEntityIdRewriter {
+         }
+         buf.writeByte(value);
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/proxy-plugin/src/main/java/fr/cupcode/instanttransfer/packet/SeamlessPacketListener.java b/proxy-plugin/src/main/java/fr/cupcode/instanttransfer/packet/SeamlessPacketListener.java
+index 8849cc2..0742ca3 100644
+--- a/proxy-plugin/src/main/java/fr/cupcode/instanttransfer/packet/SeamlessPacketListener.java
++++ b/proxy-plugin/src/main/java/fr/cupcode/instanttransfer/packet/SeamlessPacketListener.java
+@@ -104,7 +104,10 @@ public final class SeamlessPacketListener implements PacketListener {
+             PacketType.Play.Server.PLAYER_POSITION_AND_LOOK);
+ 
+     private static final EnumSet<PacketType.Play.Client> RECEIVE_TRACKED = EnumSet.of(
+-            PacketType.Play.Client.CLOSE_WINDOW);
++            PacketType.Play.Client.CLOSE_WINDOW, PacketType.Play.Client.TELEPORT_CONFIRM,
++            PacketType.Play.Client.PLAYER_POSITION, PacketType.Play.Client.PLAYER_POSITION_AND_ROTATION,
++            PacketType.Play.Client.PLAYER_ROTATION, PacketType.Play.Client.PLAYER_FLYING,
++            PacketType.Play.Client.VEHICLE_MOVE);
+ 
+     private final SwitchManager manager;
+     private final CoordManager coord;
+@@ -131,6 +134,24 @@ public final class SeamlessPacketListener implements PacketListener {
+         if (state.suppressListener()) {
+             return; // one of OUR injected packets re-entering the pipeline
+         }
++        if (state.scheduleArrivalWatchdog()) {
++            long generation = state.switchGeneration();
++            var channel = (io.netty.channel.Channel) user.getChannel();
++            channel.eventLoop().schedule(() -> {
++                if (!channel.isActive() || state.switchGeneration() != generation) return;
++                boolean wasHoldingMovement = state.holdArrivalMovement();
++                boolean ackPending = state.waitingForArrivalAck();
++                state.expireArrivalWatchdog();
++                if (wasHoldingMovement || state.guardActive()) {
++                    logger.warn("[InstantTransfer] arrival watchdog released {} (position={}, ackPending={}, chunkKnown={})",
++                            user.getName(), state.teleportSeen(), ackPending, state.targetChunkKnown());
++                    if (state.guardActive()) {
++                        fireTransferTimeout(user);
++                        release(user, state, "arrival wait expired; no position correction");
++                    }
++                }
++            }, config.guardTimeoutMs(), java.util.concurrent.TimeUnit.MILLISECONDS);
++        }
+         Object t = event.getPacketType();
+         if (!(t instanceof PacketType.Play.Server ps) || !SEND_TRACKED.contains(ps)) return;
+         PacketTypeCommon type = ps;
+@@ -138,6 +159,12 @@ public final class SeamlessPacketListener implements PacketListener {
+         try {
+             if (type == PacketType.Play.Server.SPAWN_ENTITY) {
+                 int id = new WrapperPlayServerSpawnEntity(event).getEntityId();
++                if (id == state.clientEntityId()) {
++                    event.setCancelled(true);
++                    logger.error("[InstantTransfer] blocked spawn reusing local-player ID {} for {} (backendSelf={}, generation={})",
++                            id, user.getName(), state.backendEntityId(), state.switchGeneration());
++                    return;
++                }
+                 state.trackedEntities().add(id);
+                 if (state.oldServerTalking()) {
+                     state.ghostEntities().add(id); // late old-server spawn: one more ghost to clean
+@@ -197,6 +224,8 @@ public final class SeamlessPacketListener implements PacketListener {
+                     cz = SwitchState.chunkZ(key);
+                     if (config.debug() && state.nextChunkPeekCheck() < 10) {
+                         key = verifyChunkPeek(event, user, key, body, state); // sanity + offset self-heal
++                        cx = SwitchState.chunkX(key);
++                        cz = SwitchState.chunkZ(key);
+                     }
+                 } else {
+                     // Unknown slicing/era: pay the wrapper cost rather than lose tracking accuracy.
+@@ -215,6 +244,8 @@ public final class SeamlessPacketListener implements PacketListener {
+                 }
+                 if (state.guardActive() && state.teleportSeen() && state.targetChunkKnown()
+                         && cx == state.targetChunkX() && cz == state.targetChunkZ()) {
++                    state.markDestinationChunkDelivered();
++                    notifyPlayerLoaded(user, state);
+                     release(user, state, "arrival chunk delivered");
+                     return;
+                 }
+@@ -224,6 +255,11 @@ public final class SeamlessPacketListener implements PacketListener {
+                 // forward none); it defines the entity id the client keeps for its whole session.
+                 WrapperPlayServerJoinGame w = new WrapperPlayServerJoinGame(event);
+                 state.entityIds(w.getEntityId(), w.getEntityId());
++                state.invalidateChunkCleanup();
++                state.pendingChunkUnloads().clear();
++                state.ghostChunks().clear();
++                state.loadedChunks().clear();
++                state.finishGuard();
+                 state.clientDimension(dimensionKey(w.getDimensionTypeRef(),
+                         state.adapter(() -> ProtocolAdapter.forClientVersion(user.getClientVersion()))));
+                 state.markNewServerTalking(); // safety: patch disabled → vanilla switch path
+@@ -375,32 +411,28 @@ public final class SeamlessPacketListener implements PacketListener {
+                 state.ghostWindowId(-1);
+ 
+             } else if (type == PacketType.Play.Server.PLAYER_ABILITIES) {
++                syncPendingGamemode(user, state);
+                 WrapperPlayServerPlayerAbilities w = new WrapperPlayServerPlayerAbilities(event);
+                 state.rememberAbilities(w.isInGodMode(), w.isFlying(), w.isFlightAllowed(),
+                         w.isInCreativeMode(), w.getFlySpeed(), w.getFOVModifier());
+ 
+             } else if (type == PacketType.Play.Server.PLAYER_POSITION_AND_LOOK) {
++                if (!state.waitingForArrivalAck() && !state.guardActive() && state.loadedChunks().size() <= 1024) return;
++                WrapperPlayServerPlayerPositionAndLook w = new WrapperPlayServerPlayerPositionAndLook(event);
++                if (state.waitingForArrivalAck()) {
++                    state.awaitArrivalAck(w.getTeleportId());
++                }
+                 // Self teleport: bound tracking memory (spec P4) — scan only when meaningfully large.
+                 if (state.loadedChunks().size() > 1024) {
+-                    WrapperPlayServerPlayerPositionAndLook w =
+-                            new WrapperPlayServerPlayerPositionAndLook(event);
+                     LoadedChunkPruner.prune(state.loadedChunks(),
+                             (int) Math.floor(w.getX()) >> 4, (int) Math.floor(w.getZ()) >> 4, 32);
+                 }
+-                if (state.guardActive() && !state.teleportSeen()) {
+-                    onArrivalTeleport(event, user, state);
++                if (state.guardActive()) {
++                    onArrivalTeleport(w, user, state);
+                     return;
+                 }
+             }
+ 
+-            // Safety net: if the arrival chunk doesn't arrive in time, send a position correction
+-            // to the known arrival position and keep flight enabled (don't unfreeze brutally).
+-            // Use a snapshot to read guard state atomically and avoid TOCTOU races.
+-            SwitchState.SwitchStateSnapshot s = state.snapshot();
+-            if (s.guardActive && s.teleportSeen
+-                    && System.currentTimeMillis() - s.guardArmedAt > config.guardTimeoutMs()) {
+-                handleTimeout(user, state);
+-            }
+         } catch (Exception e) {
+             if (config.debug()) {
+                 logger.warn("[InstantTransfer] listener error on {}: {}", type, e.toString());
+@@ -420,6 +452,20 @@ public final class SeamlessPacketListener implements PacketListener {
+         if (state.suppressListener()) {
+             return;
+         }
++        if (pc != PacketType.Play.Client.CLOSE_WINDOW) {
++            if (pc == PacketType.Play.Client.TELEPORT_CONFIRM) {
++                if (!state.waitingForArrivalAck()) return;
++                int id = new com.github.retrooper.packetevents.wrapper.play.client
++                        .WrapperPlayClientTeleportConfirm(event).getTeleportId();
++                state.acknowledgeArrival(id);
++                if (config.debug()) logger.info("[InstantTransfer] arrival ACK for {}: generation={} id={} matched={}",
++                        user.getName(), state.switchGeneration(), id, !state.waitingForArrivalAck());
++                notifyPlayerLoaded(user, state);
++            } else if (state.holdArrivalMovement()) {
++                event.setCancelled(true);
++            }
++            return;
++        }
+         // The player closed the GUI themselves (ESC also closes the old server's window mid-switch).
+         int windowId = new WrapperPlayClientCloseWindow(event).getWindowId();
+         if (windowId == state.openWindowId()) {
+@@ -459,6 +505,7 @@ public final class SeamlessPacketListener implements PacketListener {
+         }
+         // Cross-dimension: the client rebuilt its level from scratch; nothing old survives.
+         // (Scoreboard tracking is intentionally kept: it is connection-scoped client-side.)
++        state.invalidateChunkCleanup();
+         state.loadedChunks().clear();
+         state.trackedEntities().clear();
+         state.ghostEntities().clear();
+@@ -597,15 +644,12 @@ public final class SeamlessPacketListener implements PacketListener {
+      * The new backend's arrival teleport. It is FORWARDED untouched; we only note the landing chunk
+      * and freeze the client (flight on) so it hovers until that chunk is delivered.
+      */
+-    private void onArrivalTeleport(PacketSendEvent event, User user, SwitchState state) {
+-        WrapperPlayServerPlayerPositionAndLook w = new WrapperPlayServerPlayerPositionAndLook(event);
++    private void onArrivalTeleport(WrapperPlayServerPlayerPositionAndLook w, User user, SwitchState state) {
+         state.markTeleportSeen(System.currentTimeMillis());
+ 
+         byte mask = w.getRelativeMask();
+         boolean absolute = (mask & (REL_X | REL_Z)) == 0;
+ 
+-        // Store arrival position for potential timeout correction (only if absolute coords)
+-        state.arrivalPosition(w.getX(), w.getY(), w.getZ(), w.getYaw(), w.getPitch(), absolute);
+         if (absolute) {
+             int cx = (int) Math.floor(w.getX()) >> 4;
+             int cz = (int) Math.floor(w.getZ()) >> 4;
+@@ -613,22 +657,12 @@ public final class SeamlessPacketListener implements PacketListener {
+             long key = SwitchState.chunkKey(cx, cz);
+             // Already have the REAL new chunk (preloaded fast path)? Then no freeze is needed.
+             if (state.loadedChunks().contains(key) && !state.ghostChunks().contains(key)) {
++                state.markDestinationChunkDelivered();
++                notifyPlayerLoaded(user, state);
+                 release(user, state, "arrival chunk already loaded");
+                 return;
+             }
+         }
+-        // Freeze: hover in place instead of falling into not-yet-loaded ground. The backend agent
+-        // grants allowFlight server-side during the arrival grace so this cannot kick the player.
+-        sendSuppressed(user, state, new WrapperPlayServerPlayerAbilities(
+-                state.abGodMode(), true, true, state.abCreative(),
+-                state.abFlySpeed(), state.abFovModifier()));
+-        state.frozeFlight(true);
+-        if (config.debug()) {
+-            logger.info("[InstantTransfer] arrival teleport for {}: target chunk {} — freeze on",
+-                    user.getName(),
+-                    absolute ? "(" + state.targetChunkX() + "," + state.targetChunkZ() + ")"
+-                             : "unknown (relative coords)");
+-        }
+     }
+ 
+     /** Finish the switch exactly once: un-freeze, then remove the previous server's ghosts. */
+@@ -636,28 +670,7 @@ public final class SeamlessPacketListener implements PacketListener {
+         if (!state.finishGuard()) {
+             return;
+         }
+-        if (state.frozeFlight()) {
+-            // End the hover NOW (flying=false: gravity resumes onto the freshly loaded ground).
+-            sendSuppressed(user, state, new WrapperPlayServerPlayerAbilities(
+-                    state.abGodMode(), false, state.abFlightAllowed(),
+-                    state.abCreative(), state.abFlySpeed(), state.abFovModifier()));
+-            state.frozeFlight(false);
+-        }
+-        // The gamemode is normally adopted from JoinGame/Respawn, which a seamless switch never
+-        // sends: if it differs between backends (e.g. /gamemode creative on one of them), the stale
+-        // client gamemode desyncs eating (infinite chewing), flight and block breaking. Resync it
+-        // AFTER the abilities restore (a gamemode change resets client abilities).
+-        int gamemode = state.pendingGamemode();
+-        if (gamemode >= 0) {
+-            sendSuppressed(user, state, new WrapperPlayServerChangeGameState(
+-                    WrapperPlayServerChangeGameState.Reason.CHANGE_GAME_MODE, gamemode));
+-            state.pendingGamemode(-1);
+-        }
+-
+-        // The agent granted allowFlight for its whole grace window (so the hover can never kick);
+-        // tell it the arrival is over so it restores the real flight permission immediately —
+-        // otherwise the player can fly for the rest of the grace and gets rolled back at its end.
+-        coord.sendUnfreeze(user.getUUID());
++        syncPendingGamemode(user, state);
+ 
+         Set<Integer> ghostEntities = state.ghostEntities();
+         Set<Long> ghostChunks = state.ghostChunks();
+@@ -670,12 +683,18 @@ public final class SeamlessPacketListener implements PacketListener {
+             state.trackedEntities().removeAll(ghostEntities);
+         }
+         int chunkCount = ghostChunks.size();
+-        state.loadedChunks().removeAll(ghostChunks);
+         ghostEntities.clear();
+-        ghostChunks.clear();
+-        // Ghost-chunk unloads were deferred when the switch armed; resends during the guard
+-        // canceled theirs — whatever survived goes out here, in one sorted batch.
+-        flushPendingChunkUnloads(user, state);
++        // The landing chunk arrives before the rest of the view. Let that initial stream replace
++        // shared chunks in place before removing leftovers, or the view visibly blinks.
++        long generation = state.switchGeneration();
++        var channel = (io.netty.channel.Channel) user.getChannel();
++        channel.eventLoop().schedule(() -> {
++            if (channel.isActive() && state.switchGeneration() == generation) {
++                state.loadedChunks().removeAll(state.ghostChunks());
++                state.ghostChunks().clear();
++                flushPendingChunkUnloads(user, state);
++            }
++        }, 750, java.util.concurrent.TimeUnit.MILLISECONDS);
+ 
+         // Effects from the previous server the new one did not re-apply: clear their client display.
+         Map<String, PotionType> ghostEffects = state.ghostEffects();
+@@ -819,52 +838,6 @@ public final class SeamlessPacketListener implements PacketListener {
+         logger.debug("[InstantTransfer] flushed {} deferred chunk unloads", keys.length);
+     }
+ 
+-    /**
+-     * Handle guard timeout: the arrival chunk didn't arrive in time.
+-     * If we have an absolute arrival position, send a position correction and keep flight enabled.
+-     * If relative (unknown absolute position), just extend the timeout — don't guess the position.
+-     */
+-    private void handleTimeout(User user, SwitchState state) {
+-        flushPendingChunkUnloads(user, state);
+-        if (!state.arrivalPositionKnown()) {
+-            if (config.debug()) {
+-                logger.warn("[InstantTransfer] timeout but no arrival position known for {}, extending guard",
+-                        user.getName());
+-            }
+-            // No position known, just extend timeout
+-            state.markTeleportSeen(System.currentTimeMillis());
+-            fireTransferTimeout(user);
+-            return;
+-        }
+-        if (!state.arrivalPositionAbsolute()) {
+-            if (config.debug()) {
+-                logger.warn("[InstantTransfer] timeout but arrival position was relative for {}, extending guard (no correction)",
+-                        user.getName());
+-            }
+-            // Relative teleport: we don't know the absolute position, don't guess.
+-            // Just extend the guard timeout and wait for the chunk.
+-            state.markTeleportSeen(System.currentTimeMillis());
+-            fireTransferTimeout(user);
+-            return;
+-        }
+-        // Absolute position known: send correction and keep flight enabled.
+-        if (config.debug()) {
+-            logger.info("[InstantTransfer] guard timeout for {} — sending position correction to ({},{},{}) and keeping flight",
+-                    user.getName(), state.arrivalX(), state.arrivalY(), state.arrivalZ());
+-        }
+-        sendSuppressed(user, state, new WrapperPlayServerPlayerPositionAndLook(
+-                state.arrivalX(), state.arrivalY(), state.arrivalZ(),
+-                state.arrivalYaw(), state.arrivalPitch(),
+-                (byte) 0, // absolute coordinates (no relative flags)
+-                0, // teleport ID
+-                true)); // onGround
+-        // Restart the guard timer from now — we'll wait longer for the chunk.
+-        state.markTeleportSeen(System.currentTimeMillis());
+-        fireTransferTimeout(user);
+-        // Do NOT call finishGuard() or unfreeze — flight stays on, guard stays active.
+-        // The normal chunk-arrival path in onPacketSend (CHUNK_DATA handling) will call release().
+-    }
+-
+     private void fireTransferTimeout(User user) {
+         UUID uuid = user.getUUID();
+         Player player = plugin.getProxy().getPlayer(uuid).orElse(null);
+@@ -878,6 +851,29 @@ public final class SeamlessPacketListener implements PacketListener {
+         );
+     }
+ 
++    private void notifyPlayerLoaded(User user, SwitchState state) {
++        if (!state.canNotifyPlayerLoaded()) return;
++        long generation = state.switchGeneration();
++        var channel = (io.netty.channel.Channel) user.getChannel();
++        // Wait until the real teleport acknowledgement has passed through Velocity. The vanilla
++        // client's LevelLoadTracker will not send PlayerLoaded because we intentionally kept PLAY.
++        channel.eventLoop().execute(() -> {
++            if (!channel.isActive() || generation != state.switchGeneration() || !state.canNotifyPlayerLoaded()) return;
++            user.receivePacketSilently(new com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientPlayerLoaded());
++            state.markPlayerLoadedSent();
++            if (config.debug()) logger.info("[InstantTransfer] sent PlayerLoaded for {}", user.getName());
++        });
++    }
++
++    private void syncPendingGamemode(User user, SwitchState state) {
++        int gamemode = state.pendingGamemode();
++        if (gamemode < 0) return;
++        state.pendingGamemode(-1);
++        // Gamemode resets client abilities. Send it before forwarding the backend's abilities.
++        sendSuppressed(user, state, new WrapperPlayServerChangeGameState(
++                WrapperPlayServerChangeGameState.Reason.CHANGE_GAME_MODE, gamemode));
++    }
++
+     /** Send a packet of ours without re-triggering this listener (see class javadoc). */
+     private void sendSuppressed(User user, SwitchState state,
+                                 com.github.retrooper.packetevents.wrapper.PacketWrapper<?> packet) {
+diff --git a/proxy-plugin/src/main/java/fr/cupcode/instanttransfer/switching/SwitchManager.java b/proxy-plugin/src/main/java/fr/cupcode/instanttransfer/switching/SwitchManager.java
+index 63e19ae..e0466fa 100644
+--- a/proxy-plugin/src/main/java/fr/cupcode/instanttransfer/switching/SwitchManager.java
++++ b/proxy-plugin/src/main/java/fr/cupcode/instanttransfer/switching/SwitchManager.java
+@@ -93,18 +93,6 @@ public final class SwitchManager {
+             previousServers.put(uuid, previousServer);
+         }
+ 
+-        SwitchState state = getOrCreate(uuid);
+-        // Snapshot the current (old server's) entities and chunks; they become ghosts after the
+-        // switch. Runs for EVERY post-join switch — a plain /server switch is seamless too (the
+-        // patch handles it unconditionally), and without this snapshot the ghost/purge lifecycle
+-        // never engages (observed live: S1 entities surviving on S2).
+-        state.snapshotGhosts();
+-        // Arm the arrival guard: freeze on the arrival teleport, release on the landing chunk.
+-        state.armGuard(System.currentTimeMillis());
+-        // Re-enable the raw-peek sanity probes for this switch (they stop after 10 packets to
+-        // stay free in steady state).
+-        state.resetPeekProbes();
+-
+         // Fire transfer start event only for explicit instant-transfer requests
+         if (instantTransferRequest) {
+             plugin.fireTransferStart(
+@@ -117,9 +105,7 @@ public final class SwitchManager {
+         if (config.debug()) {
+             String from = currentConnection.getServerInfo().getName();
+             String to = requestedTarget.getServerInfo().getName();
+-            logger.info("[InstantTransfer] switch armed for {}: {} -> {} (snapshot {} entities, {} chunks)",
+-                    player.getUsername(), from, to,
+-                    state.ghostEntities().size(), state.ghostChunks().size());
++            logger.info("[InstantTransfer] switch requested for {}: {} -> {}", player.getUsername(), from, to);
+         }
+     }
+ 
+@@ -128,4 +114,4 @@ public final class SwitchManager {
+         states.remove(event.getPlayer().getUniqueId());
+         previousServers.remove(event.getPlayer().getUniqueId());
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/proxy-plugin/src/main/java/fr/cupcode/instanttransfer/switching/SwitchState.java b/proxy-plugin/src/main/java/fr/cupcode/instanttransfer/switching/SwitchState.java
+index 86f5b4a..c144386 100644
+--- a/proxy-plugin/src/main/java/fr/cupcode/instanttransfer/switching/SwitchState.java
++++ b/proxy-plugin/src/main/java/fr/cupcode/instanttransfer/switching/SwitchState.java
+@@ -109,6 +109,50 @@ public final class SwitchState {
+ 
+     /** Wall-clock time the guard was armed / the teleport was seen, for the timeout safety net. */
+     private volatile long guardArmedAt = 0L;
++    private long switchGeneration;
++    private boolean waitingForArrivalAck;
++    private Integer arrivalTeleportId;
++    private boolean arrivalAcknowledged;
++    private boolean destinationChunkDelivered;
++    private boolean playerLoadedSent;
++    private boolean arrivalWatchdogScheduled;
++
++    public long switchGeneration() { return switchGeneration; }
++    public void invalidateChunkCleanup() {
++        switchGeneration++;
++        waitingForArrivalAck = false;
++        arrivalTeleportId = null;
++        arrivalAcknowledged = false;
++        destinationChunkDelivered = false;
++        playerLoadedSent = false;
++        arrivalWatchdogScheduled = false;
++    }
++    public boolean waitingForArrivalAck() { return waitingForArrivalAck; }
++    public boolean scheduleArrivalWatchdog() {
++        if (!waitingForArrivalAck || arrivalWatchdogScheduled) return false;
++        arrivalWatchdogScheduled = true;
++        return true;
++    }
++    public boolean holdArrivalMovement() {
++        return waitingForArrivalAck || arrivalAcknowledged && !playerLoadedSent && arrivalWatchdogScheduled;
++    }
++    public void expireArrivalWatchdog() {
++        waitingForArrivalAck = false;
++        arrivalWatchdogScheduled = false;
++    }
++    public void awaitArrivalAck(int id) { arrivalTeleportId = id; }
++    public void acknowledgeArrival(int id) {
++        if (arrivalTeleportId != null && arrivalTeleportId == id) {
++            arrivalAcknowledged = true;
++            stopWaitingForArrivalAck();
++        }
++    }
++    public void stopWaitingForArrivalAck() { waitingForArrivalAck = false; }
++    public void markDestinationChunkDelivered() { destinationChunkDelivered = true; }
++    public boolean canNotifyPlayerLoaded() {
++        return arrivalAcknowledged && destinationChunkDelivered && !playerLoadedSent;
++    }
++    public void markPlayerLoadedSent() { playerLoadedSent = true; }
+ 
+     /** True once the arrival PLAYER_POSITION_AND_LOOK has been seen (and the freeze injected). */
+     private boolean teleportSeen = false;
+@@ -197,6 +241,8 @@ public final class SwitchState {
+     public ProtocolAdapter adapterIfResolved() { return adapter; }
+ 
+     public void armGuard(long nowMillis) {
++        invalidateChunkCleanup();
++        waitingForArrivalAck = true;
+         teleportSeen = false;
+         targetChunkKnown = false;
+         arrivalPositionKnown = false;
+diff --git a/proxy-plugin/src/test/java/fr/cupcode/instanttransfer/packet/RawEntityIdRewriterTest.java b/proxy-plugin/src/test/java/fr/cupcode/instanttransfer/packet/RawEntityIdRewriterTest.java
+index 0bd328e..033b1c4 100644
+--- a/proxy-plugin/src/test/java/fr/cupcode/instanttransfer/packet/RawEntityIdRewriterTest.java
++++ b/proxy-plugin/src/test/java/fr/cupcode/instanttransfer/packet/RawEntityIdRewriterTest.java
+@@ -45,20 +45,23 @@ class RawEntityIdRewriterTest {
+     }
+ 
+     @Test
+-    void rewritesWithPidPrefix() throws Exception {
+-        var buf = Unpooled.buffer();
+-        writeVarInt(buf, 0x5B);        // packet id (2-byte varint to exercise length shift)
+-        buf.writeByte(0xE0);           // continuation byte of the 2-byte pid varint... simplified
+-        buf.resetReaderIndex().resetWriterIndex();
+-        writeVarInt(buf, 200);         // packet id (2-byte varint)
+-        writeVarInt(buf, 21);          // entity id
+-        buf.writeZero(6);
+-        boolean ok = RawEntityIdRewriter.rewriteSelfId(buf, state(21, 7));
+-        if (!ok) { System.out.println("rewrite failed: " + RawEntityIdRewriter.lastFailure()); }
+-        assertTrue(ok);
+-        assertEquals(200, LeadingVarInt.peek(buf, 0));          // pid untouched
+-        assertEquals(7, LeadingVarInt.peek(buf, 2));            // rewritten id after 2-byte pid
+-        assertEquals(9, buf.writerIndex());                     // grew by length delta
++    void neverMistakesAnotherPlayersAngleForOurEntityId() throws Exception {
++        var buf = Unpooled.buffer().writeByte(5).writeByte(0x7f).writeByte(21);
++        buf.readerIndex(1); // PacketEvents consumed the packet type, leaving ID 127 + angle 21.
++        assertFalse(RawEntityIdRewriter.rewriteSelfId(buf, state(21, 501)));
++        assertEquals(3, buf.writerIndex());
++        assertEquals(21, buf.getUnsignedByte(2));
++    }
++
++    @Test
++    void expandsOnlyTheEntityIdEvenWhenThePayloadMatchesIt() throws Exception {
++        var buf = Unpooled.buffer().writeByte(5).writeByte(21).writeByte(21);
++        buf.readerIndex(1);
++        assertTrue(RawEntityIdRewriter.rewriteSelfId(buf, state(21, 501)));
++        assertEquals(5, buf.getUnsignedByte(0));
++        assertEquals(501, LeadingVarInt.peek(buf, 0));
++        assertEquals(4, buf.writerIndex());
++        assertEquals(21, buf.getUnsignedByte(3));
+     }
+ 
+     @Test
+diff --git a/proxy-plugin/src/test/java/fr/cupcode/instanttransfer/switching/PlayerLoadedHandshakeTest.java b/proxy-plugin/src/test/java/fr/cupcode/instanttransfer/switching/PlayerLoadedHandshakeTest.java
+new file mode 100644
+index 0000000..e669856
+--- /dev/null
++++ b/proxy-plugin/src/test/java/fr/cupcode/instanttransfer/switching/PlayerLoadedHandshakeTest.java
+@@ -0,0 +1,36 @@
++package fr.cupcode.instanttransfer.switching;
++
++import org.junit.jupiter.api.Test;
++
++import static org.junit.jupiter.api.Assertions.assertFalse;
++import static org.junit.jupiter.api.Assertions.assertTrue;
++
++class PlayerLoadedHandshakeTest {
++    @Test
++    void waitsForBothTheDestinationChunkAndTheCorrectTeleportAck() {
++        SwitchState state = new SwitchState();
++        state.armGuard(100);
++        state.awaitArrivalAck(6);
++        state.markDestinationChunkDelivered();
++        state.acknowledgeArrival(5);
++        assertFalse(state.canNotifyPlayerLoaded());
++        state.acknowledgeArrival(6);
++        assertTrue(state.canNotifyPlayerLoaded());
++        state.markPlayerLoadedSent();
++        assertFalse(state.canNotifyPlayerLoaded());
++    }
++
++    @Test
++    void anAckBeforeTheChunkAlsoWorksAndDoesNotLeakIntoTheNextSwitch() {
++        SwitchState state = new SwitchState();
++        state.armGuard(100);
++        state.awaitArrivalAck(7);
++        state.acknowledgeArrival(7);
++        assertFalse(state.canNotifyPlayerLoaded());
++        state.markDestinationChunkDelivered();
++        assertTrue(state.canNotifyPlayerLoaded());
++        state.armGuard(200);
++        state.markDestinationChunkDelivered();
++        assertFalse(state.canNotifyPlayerLoaded());
++    }
++}

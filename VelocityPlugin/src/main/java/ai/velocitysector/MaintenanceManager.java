@@ -1,0 +1,158 @@
+package ai.velocitysector;
+
+import com.velocitypowered.api.proxy.ProxyServer;
+import com.velocitypowered.api.scheduler.ScheduledTask;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.title.Title;
+import org.slf4j.Logger;
+
+import java.time.Duration;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
+
+public final class MaintenanceManager {
+    private final Object plugin;
+    private final MaintenanceStore access;
+    private final ProxyServer proxy;
+    private final Logger logger;
+    private volatile boolean maintenanceEnabled;
+    private final AtomicLong stateVersion = new AtomicLong();
+    private final AtomicLong countdownVersion = new AtomicLong();
+    private volatile boolean closed;
+    private CompletableFuture<Void> stateOperations = CompletableFuture.completedFuture(null);
+    private ScheduledTask task;
+
+    public MaintenanceManager(Object plugin, ProxyServer proxy, Logger logger, MaintenanceStore access) {
+        this.plugin = plugin;
+        this.access = access;
+        this.proxy = proxy;
+        this.logger = logger;
+        long initialStateVersion = stateVersion.get();
+        enqueueStateOperation(access::read)
+                .whenComplete((enabled, error) -> {
+                    if (error != null) {
+                        logger.warn("Could not load maintenance state", error);
+                    } else if (stateVersion.get() == initialStateVersion) {
+                        maintenanceEnabled = enabled.enabled();
+                    }
+                });
+    }
+
+    public synchronized void startCountdown(String by, int seconds) {
+        if (closed) return;
+        cancel();
+        long thisCountdown = countdownVersion.incrementAndGet();
+        int total = Math.max(5, seconds);
+        long start = System.currentTimeMillis();
+
+        task = proxy.getScheduler().buildTask(plugin, () -> {
+            if (countdownVersion.get() != thisCountdown) return;
+            int left = Math.max(0, total - (int) ((System.currentTimeMillis() - start) / 1000));
+            String title = Messages.text("maintenance-manager.przerwa-techniczna");
+            String subtitle = Messages.text("maintenance-manager.start-za", left);
+            proxy.getAllPlayers().forEach(player -> player.showTitle(Title.title(
+                    Component.text(title),
+                    Component.text(subtitle),
+                    Title.Times.times(Duration.ofMillis(200), Duration.ofMillis(1000), Duration.ofMillis(200))
+            )));
+
+            if (left == 0) {
+                cancel();
+                enableMaintenanceAndKick(thisCountdown);
+            }
+        }).repeat(1L, TimeUnit.SECONDS).schedule();
+    }
+
+    public synchronized CompletableFuture<Boolean> disableMaintenance() {
+        if (closed) return CompletableFuture.completedFuture(false);
+        countdownVersion.incrementAndGet();
+        cancel();
+        long thisStateVersion = stateVersion.incrementAndGet();
+        var write = enqueueStateOperation(() -> access.enabled(false));
+        CompletableFuture<Boolean> completed = new CompletableFuture<>();
+        write
+                .whenComplete((ignored, error) -> {
+                    if (error != null) {
+                        logger.error("Could not disable maintenance", error);
+                        completed.completeExceptionally(error);
+                    } else if (stateVersion.get() == thisStateVersion) {
+                        maintenanceEnabled = false;
+                        completed.complete(true);
+                    } else {
+                        completed.complete(false);
+                    }
+                });
+        return completed;
+    }
+
+    public boolean isMaintenanceEnabled() {
+        return maintenanceEnabled;
+    }
+
+    private synchronized void enableMaintenanceAndKick(long thisCountdown) {
+        if (closed || countdownVersion.get() != thisCountdown) return;
+        long thisStateVersion = stateVersion.incrementAndGet();
+        enqueueStateOperation(() -> access.enabled(true)).whenComplete((snapshot, error) -> {
+            if (error != null) {
+                logger.error("Could not load the maintenance whitelist; players were not kicked", error);
+                return;
+            }
+            if (closed || stateVersion.get() != thisStateVersion) return;
+            maintenanceEnabled = true;
+
+            Set<UUID> keep = new HashSet<>();
+            for (String entry : snapshot.entries()) {
+                try {
+                    keep.add(UUID.fromString(entry));
+                } catch (IllegalArgumentException ignored) {
+                    logger.warn("Ignoring invalid UUID in maintenance whitelist: {}", entry);
+                }
+            }
+            scheduleProxyTask(() -> {
+                if (closed || stateVersion.get() != thisStateVersion) return;
+                proxy.getAllPlayers().forEach(player -> {
+                    if (!keep.contains(player.getUniqueId())
+                            && !player.hasPermission("aisector.maintenance.bypass")) {
+                        player.disconnect(Component.text(Messages.text("maintenance-manager.przerwa-techniczna-whitelista-jest-wlaczona")));
+                    }
+                });
+            });
+        });
+    }
+
+    private void scheduleProxyTask(Runnable task) {
+        try {
+            proxy.getScheduler().buildTask(plugin, task).schedule();
+        } catch (RuntimeException ignoredShutdown) {
+            logger.debug("Skipping maintenance player action during proxy shutdown");
+        }
+    }
+
+    public synchronized void close() {
+        if (closed) return;
+        closed = true;
+        countdownVersion.incrementAndGet();
+        stateVersion.incrementAndGet();
+        cancel();
+    }
+
+    private synchronized void cancel() {
+        if (task != null) {
+            task.cancel();
+            task = null;
+        }
+    }
+
+    private synchronized <T> CompletableFuture<T> enqueueStateOperation(Supplier<CompletableFuture<T>> operation) {
+        CompletableFuture<T> next = stateOperations.handle((ignored, error) -> null)
+                .thenCompose(ignored -> operation.get());
+        stateOperations = next.handle((ignored, error) -> null);
+        return next;
+    }
+
+}

@@ -1,0 +1,8 @@
+{
+  "id": "velocitysector",
+  "name": "VelocitySector",
+  "version": "2.0.0",
+  "main": "ai.velocitysector.VelocityPlugin",
+  "authors": ["aiSector contributors"],
+  "description": "Plugin zarządzający komunikacją sieci aiSector"
+}
