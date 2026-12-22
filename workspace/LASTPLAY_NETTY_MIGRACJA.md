@@ -1,5 +1,25 @@
 # LastPlay.net: pełne wycofanie Redis — plan wykonawczy
 
+## Status końcowy kodu: 100% — Netty i MongoDB
+
+Gałąź `netty-migration` nie zawiera transportu zgodności, klienta Jedis,
+starych kanałów, przełączników magazynów ani narzędzi uruchamiających Redis.
+Oba pluginy używają wymaganego Netty/mTLS oraz MongoDB, a launcher uruchamia
+wyłącznie izolowany układ Spawn / GameWest / GameEast. Zewnętrzne
+subskrypcje `aisector:admin_chat`, `sector-border-init:*` i niepodłączony
+zdalny `invsee` zostały wycofane. Lokalny edytowalny `/invsee`, border przy
+wejściu oraz nieaktywne `/msg` i `/reply` zachowano.
+
+Oba zbudowane JAR-y sprawdzono pod kątem klas Redis i Jedis. Próba
+techniczna uruchomiła trzy sektory, zatrzymała i ponownie uruchomiła
+GameWest, a następnie zatrzymała całość z `SAFE_SHUTDOWN_READY`.
+
+Sprawdzenie rozgrywki przez Bifu jest odbiorem przed wdrożeniem, a nie
+warunkiem usunięcia zależności z kodu. Produkcji nie przełączano.
+Jednorazowy importer ze starszej wersji pozostaje w historii w commicie
+`ab886e8`; nie jest potrzebny podczas uruchamiania. Poniżej zachowano
+historyczny plan, checkpointy i dawne wartości licznika.
+
 Cel: na koniec Redis nie jest potrzebny do startu, gry, administracji, migracji nowych danych ani zatrzymania LastPlay. Wszystkie komunikaty LastPlay między procesami idą po Netty. Trwałe dane zapisuje MongoDB; pliki świata i stan świata nadal należą do Paper. Lua i klucze Redis nie dostają imitacji na TCP — ich gwarancje odtwarzają operacje domenowe.
 
 ## Kontrakt wspólny dla wszystkich etapów

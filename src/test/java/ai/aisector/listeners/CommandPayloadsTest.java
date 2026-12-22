@@ -8,18 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CommandPayloadsTest {
     @Test
-    void validatesLocalTeleportIdentityFields() {
-        var valid = CommandPayloads.localTeleport(JsonParser.parseString(
-                "{\"playerName\":\"Admin_1\",\"targetName\":\"Player\"}").getAsJsonObject());
-        assertTrue(valid.isPresent());
-        assertEquals("Player", valid.orElseThrow().targetName());
-        assertTrue(CommandPayloads.localTeleport(JsonParser.parseString(
-                "{\"playerName\":1,\"targetName\":\"Player\"}").getAsJsonObject()).isEmpty());
-        assertTrue(CommandPayloads.localTeleport(JsonParser.parseString(
-                "{\"playerName\":\"Admin\",\"targetName\":\"invalid name\"}").getAsJsonObject()).isEmpty());
-    }
-
-    @Test
     void validatesAdminUuidAndWorldControlEnums() {
         assertTrue(CommandPayloads.adminLocationRequest(JsonParser.parseString(
                 "{\"adminUUID\":\"95d3a452-0e1b-4c4d-bf8e-00b9fb69f1ca\",\"targetName\":\"Player\"}")

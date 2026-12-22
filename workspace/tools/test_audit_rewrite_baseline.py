@@ -4,8 +4,8 @@ from audit_rewrite_baseline import config_keys
 
 class BaselineAuditTest(unittest.TestCase):
     def test_config_inventory_exposes_keys_not_secret_values(self):
-        keys = config_keys('redis:\n  host: "localhost"\n  password: "super-secret"\nmongodb:\n  uri: "credential-bearing-uri"\n')
-        self.assertEqual(["mongodb", "mongodb.uri", "redis", "redis.host", "redis.password"], keys)
+        keys = config_keys('mysql:\n  host: "localhost"\n  password: "super-secret"\nmongodb:\n  uri: "credential-bearing-uri"\n')
+        self.assertEqual(["mongodb", "mongodb.uri", "mysql", "mysql.host", "mysql.password"], keys)
         self.assertNotIn("super-secret", str(keys))
         self.assertNotIn("credential-bearing-uri", str(keys))
 

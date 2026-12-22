@@ -11,8 +11,7 @@ import time
 import xml.etree.ElementTree as ET
 import zipfile
 
-from layout_smoke import INPUT, SERVER_HASHES, digest_tree, world_files
-from staging_smoke import JAVA, REPO, TEMP, command, listening
+from layout_files import INPUT, JAVA, REPO, SERVER_HASHES, TEMP, command, digest_tree, listening, world_files
 
 
 def main():

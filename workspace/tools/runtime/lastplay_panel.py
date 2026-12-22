@@ -228,15 +228,13 @@ class LastPlay:
             raise RuntimeError(f"Zmieniono konfigurację zarządzaną przez panel: {path.relative_to(RUN)}")
 
     def configure_backend(self, role, directory, config, forwarding, agent):
-        cfg = (f'this-sector-name: "{role}"\nredis:\n  enabled: false\n'
-               f'mongodb:\n  uri: "{MONGO_URI}"\n  database: "{DATABASE}"\nglobal-spawn:\n  storage: mongo\n'
-               f"  bootstrap-json: '{SPAWN}'\nprivate-messages:\n  storage: mongo\nmoderation:\n  storage: mongo\n"
-               "backups:\n  pending-storage: mongo\nsector-transfers:\n  mongo-seams: true\nguilds:\n  lock-storage: mongo\n")
+        cfg = (f'this-sector-name: "{role}"\n'
+               f'mongodb:\n  uri: "{MONGO_URI}"\n  database: "{DATABASE}"\nglobal-spawn:\n'
+               f"  bootstrap-json: '{SPAWN}'\n")
         put_once(config / "config.yml", cfg)
         # Paper saves and reformats these files. Read only the managed endpoint settings on subsequent launches.
         self.require_lines(config / "config.yml", [
-            f'this-sector-name: "{role}"', "redis:", "  enabled: false", f'  uri: "{MONGO_URI}"', f'  database: "{DATABASE}"',
-            "  pending-storage: mongo", "  mongo-seams: true", "  lock-storage: mongo"])
+            f'this-sector-name: "{role}"', f'  uri: "{MONGO_URI}"', f'  database: "{DATABASE}"'])
         put_once(config / "sectors.yml", (ROOT / "aiSector/src/main/resources/sectors-locked-spawn.yml").read_text())
         put_once(directory / "config/paper-global.yml", 'proxies:\n  velocity:\n    enabled: true\n    online-mode: false\n'
                  f'    secret: "{forwarding}"\n')
@@ -308,10 +306,9 @@ class LastPlay:
         if port_open(JOIN) or port_open(TLS):
             raise RuntimeError("Port proxy lub Netty jest zajęty.")
         self.start("Proxy", RUN / "Proxy", [self.java, "-Xms128m", "-Xmx550m", "-XX:ActiveProcessorCount=2",
-                   "-Daisector.transfer.mongo-seams=true", "-Daisector.redis.enabled=false",
                    "-Dvelocity.seamlessSwitch=true", "-Dvelocity.seamlessSpawn=true", "-Daisector.localOfflineSkins=true",
                    f"-Daisector.mongodb.uri={MONGO_URI}", f"-Daisector.mongodb.database={DATABASE}",
-                   "-Daisector.locked-spawn=Spawn", "-Daisector.moderation.mongo=true", "-Daisector.maintenance.mongo=true",
+                    "-Daisector.locked-spawn=Spawn",
                    "-jar", self.proxy_jar])
         self.wait(lambda: port_open(JOIN) and "Planned shutdown checkpoints enabled." in self.log("Proxy")
                   and all(f"Netty telemetry received from sector {role}" in self.log("Proxy") for role in SECTORS),
@@ -342,7 +339,7 @@ class LastPlay:
             self.start_sectors(keep)
             return
         if self.running("Mongo"):
-            command([self.java, "-cp", ROOT / "aiSector/target/aiSector-2.0.0-SNAPSHOT.jar",
+            command([self.java, "-cp", RUN / "Spawn/plugins/aiSector.jar",
                      Path(__file__).with_name("StopOfflineMongo.java")], timeout=20)
             self.processes["Mongo"].wait(timeout=25)
 

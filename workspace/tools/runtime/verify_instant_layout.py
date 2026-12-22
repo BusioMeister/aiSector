@@ -10,7 +10,7 @@ import uuid
 import xml.etree.ElementTree as ET
 
 from official_client import arguments, prepare
-from staging_smoke import JAVA, REPO, TEMP, command
+from layout_files import JAVA, REPO, TEMP, command
 
 
 def main():

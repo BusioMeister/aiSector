@@ -5,20 +5,11 @@ import com.google.gson.JsonObject;
 import java.util.Optional;
 import java.util.UUID;
 
-/** Strict parsers for command/control messages consumed from Redis by Paper. */
+/** Strict parsers for sector command payloads consumed by Paper. */
 final class CommandPayloads {
     private CommandPayloads() { }
 
-    record LocalTeleport(String playerName, String targetName) { }
     record AdminLocationRequest(UUID adminUuid, String targetName) { }
-
-    static Optional<LocalTeleport> localTeleport(JsonObject data) {
-        if (data == null) return Optional.empty();
-        String player = stringField(data, "playerName");
-        String target = stringField(data, "targetName");
-        if (!validPlayerName(player) || !validPlayerName(target)) return Optional.empty();
-        return Optional.of(new LocalTeleport(player, target));
-    }
 
     static Optional<AdminLocationRequest> adminLocationRequest(JsonObject data) {
         if (data == null) return Optional.empty();

@@ -14,7 +14,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
-/** Run only with a fresh, isolated Mongo process. Does not connect to Redis. */
+/** Run only with a fresh, isolated Mongo process. */
 class NettyMigrationMongoSmoke {
     public static void main(String[] args) throws Exception {
         int port = Integer.parseInt(args[0]);
@@ -30,7 +30,7 @@ class NettyMigrationMongoSmoke {
         long now = System.currentTimeMillis();
 
         try (var mongo = new MongoDBManager(uri, database)) {
-            var spawn = new GlobalSpawnRepository(mongo, null, "mongo", initial);
+            var spawn = new GlobalSpawnRepository(mongo, initial);
             require(GlobalSpawnData.parse(spawn.read().get(5, TimeUnit.SECONDS)).x() == 2050.5, "initial spawn");
             spawn.write(updated).get(5, TimeUnit.SECONDS);
             var preferences = new PrivateMessagePreferences(mongo);
@@ -50,7 +50,7 @@ class NettyMigrationMongoSmoke {
                     "enabled maintenance retains whitelist");
         }
         try (var mongo = new MongoDBManager(uri, database)) {
-            var spawn = new GlobalSpawnRepository(mongo, null, "mongo", initial);
+            var spawn = new GlobalSpawnRepository(mongo, initial);
             require(GlobalSpawnData.parse(spawn.read().get(5, TimeUnit.SECONDS)).x() == 2052.5, "bootstrap overwrote newer spawn");
             var preferences = new PrivateMessagePreferences(mongo);
             require(preferences.blocks(player, sender, false).get(5, TimeUnit.SECONDS), "persisted disable");
