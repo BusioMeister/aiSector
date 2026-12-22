@@ -2,23 +2,22 @@
 
 Pakiet startowy nie zawiera mapy działającego serwera, danych graczy ani sekretów.
 Potrzebujesz własnego zapisu mapy, JDK 25, Gita, Pythona 3.11+, Maven 3.9+ dla
-silnika, trzech instancji Paper 26.3, Redis i MongoDB. Na Windows skrypty silnika
+silnika, trzech instancji Paper 26.3, certyfikatów Netty/mTLS i MongoDB. Na Windows skrypty silnika
 wymagają PowerShella.
 
 ## 1. Zbuduj pluginy i silnik
 
-W pustym katalogu roboczym, obok siebie:
+Z jednego klonu:
 
 ```powershell
-git clone https://github.com/BusioMeister/aiSector.git aiSector
-git clone https://github.com/BusioMeister/VelocityPlugin.git VelocityPlugin
-python aiSector/workspace/tools/restore_workspace.py .
+git clone --branch monorepo https://github.com/BusioMeister/aiSector.git LastPlay
+cd LastPlay
 .\mvnw.cmd -B -ntp -DskipTests package
 .\VelocityPlugin\velocity-fork\build-instant.ps1 -OutputDirectory "$PWD\fork-build"
 ```
 
 Silnik opiera się na przypiętych rewizjach Velocity 4.3.1 i InstantTransfer.
-[Patch Velocity, patch InstantTransfer i skrypt buildu](https://github.com/BusioMeister/VelocityPlugin/tree/master/velocity-fork)
+[Patch Velocity, patch InstantTransfer i skrypt buildu](../../VelocityPlugin/velocity-fork/)
 są wersjonowane publicznie. Nie używaj dodatkowych historycznych patchy.
 
 | Plik | Gdzie go umieścić |
@@ -32,10 +31,11 @@ są wersjonowane publicznie. Nie używaj dodatkowych historycznych patchy.
 
 ## 2. Skonfiguruj lokalne usługi i światy
 
-1. Uruchom lokalny Redis na `6380` i MongoDB na `27017`. Nie wystawiaj tych
-   portów do Internetu. Skopiuj [`backend.example.yml`](backend.example.yml)
+1. Uruchom lokalne MongoDB na `27017`. Nie wystawiaj tego
+   portu do Internetu. Skopiuj [`backend.example.yml`](backend.example.yml)
    jako `plugins/aiSECTOR/config.yml`. Ustaw nazwę każdego sektora i wspólną
-   bazę MongoDB. Jeżeli Redis wymaga hasła, ustaw je lokalnie również na proxy.
+   bazę MongoDB. Skonfiguruj `sector-netty.properties` na wszystkich
+   czterech procesach zgodnie z [przykładami Netty](../SECTOR_LAYOUT.md#netty-komunikacja-sektorów).
 2. Na każdym Paperze skopiuj
    [`sectors-locked-spawn.yml`](../src/main/resources/sectors-locked-spawn.yml)
    jako `plugins/aiSECTOR/sectors.yml`. W `server.properties` ustaw
@@ -58,7 +58,7 @@ są wersjonowane publicznie. Nie używaj dodatkowych historycznych patchy.
 
 ## 3. Uruchom we właściwej kolejności
 
-Po Redis i MongoDB uruchom Paper w każdym z trzech katalogów serwerów:
+Po MongoDB uruchom Paper w każdym z trzech katalogów serwerów:
 
 ```powershell
 java -Xmx2G -jar paper.jar --nogui
@@ -67,7 +67,7 @@ java -Xmx2G -jar paper.jar --nogui
 W katalogu proxy, po zakończeniu startu backendów:
 
 ```powershell
-java -Xmx1G "-Daisector.redis.port=6380" "-Daisector.mongodb.database=aisector" "-Daisector.locked-spawn=Spawn" "-Dvelocity.seamlessSwitch=true" "-Dvelocity.seamlessSpawn=true" -jar velocity.jar
+java -Xmx1G "-Daisector.mongodb.database=aisector" "-Daisector.locked-spawn=Spawn" "-Dvelocity.seamlessSwitch=true" "-Dvelocity.seamlessSpawn=true" -jar velocity.jar
 ```
 
 Najpierw sprawdź własnym klientem 26.3, czy można wejść na Spawn, użyć

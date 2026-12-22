@@ -320,7 +320,7 @@ docelowy sektor aktywnego przejścia. Jeśli Paper nie potwierdzi zapisu
 identyfikatorem operacji w aktualnym pliku gracza, snapshot zostaje w
 Mongo i gracz nie dostaje go drugi raz.
 
-`LASTPLAY.cmd` uruchamia oddzielną kopię opisaną w [WORKSPACE.md](WORKSPACE.md).
+`LASTPLAY.cmd` uruchamia oddzielną kopię opisaną w [WORKSPACE.md](../WORKSPACE.md).
 
 Bezpośrednia zmiana backendu jest blokowana również
 na sektorach gry. Należy używać przejść i komend obsługiwanych przez

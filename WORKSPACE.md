@@ -1,32 +1,25 @@
-# Pełny kod workspace
+# LastPlay — jeden klon
 
-Plugin Paper i jego testy są w `src/`. Plugin proxy i jego testy:
-[BusioMeister/VelocityPlugin](https://github.com/BusioMeister/VelocityPlugin).
-Wspólne źródła, wszystkie narzędzia audytu/runtime, nadrzędny Maven reactor i pełne
-checkpointy rewrite znajdują się w **`workspace/`**. `build-support/` nadal pozwala
-budować każdy plugin osobno.
+| Moduł | Zawartość |
+|---|---|
+| [`aiSector/`](aiSector/) | Plugin Paper i jego testy |
+| [`VelocityPlugin/`](VelocityPlugin/) | Plugin proxy, testy i fork InstantTransfer |
+| [`shared/`](shared/) | Protokół Netty i kod MongoDB współdzielony przez oba pluginy |
 
-## Odtworzenie pełnego układu
+Otwórz główny `pom.xml` w IntelliJ jako projekt Maven. Z JDK 25 można
+zbudować oba JAR-y bez osobnego pobierania lub instalowania `shared`:
 
-Wymagane: Git, Python 3.11+, JDK 25; Maven pobierany przez dołączony wrapper.
-W pustym katalogu nadrzędnym:
-
-```shell
-git clone https://github.com/BusioMeister/aiSector.git aiSector
-git clone https://github.com/BusioMeister/VelocityPlugin.git VelocityPlugin
-python aiSector/workspace/tools/restore_workspace.py .
+```powershell
+git clone --branch monorepo https://github.com/BusioMeister/aiSector.git LastPlay
+cd LastPlay
+.\mvnw.cmd -B -ntp clean verify
 ```
 
-Następnie `sh ./mvnw clean verify` (Windows: `.\mvnw.cmd clean verify`).
-Restore sprawdza manifest SHA-256 z normalizacją CRLF/LF i **nie nadpisuje**
-istniejących różniących się plików ani katalogów repozytoriów. Kopiuje parent,
-shared, tools i dokumentację do katalogu nadrzędnego dwóch klonów.
+Na Linux/macOS odpowiednikiem jest `sh ./mvnw -B -ntp clean verify`.
 
 ## Próba ręczna migracji Netty/Mongo na Windows
 
-Do przeglądu gotowej migracji pobierz gałąź `netty-migration` z obu repozytoriów
-(`git clone --branch netty-migration …`) przed odtworzeniem workspace.
-Następnie uruchom w katalogu nadrzędnym:
+Uruchom w głównym katalogu klonu:
 
 ```powershell
 .\LASTPLAY.cmd
@@ -36,7 +29,7 @@ Launcher używa oddzielnej kopii w `run/lastplay-no-redis`. Uruchom
 „Uruchom wszystko” w panelu. Kopia używa MongoDB i Netty bez Redis i WSL.
 Minecraft Java **26.3**: `127.0.0.1:25575`, panel:
 `http://127.0.0.1:8787`. Na tych samych portach może pracować tylko jedna
-kopia. Szczegóły wymagań są w odtworzonym `README.md`.
+kopia. Szczegóły wymagań są w [README.md](README.md).
 
 JAR-y nie zawierają Jedis ani trybu zgodności. `/invsee` pozostaje lokalne
 i edytowalne; dawne zewnętrzne subskrypcje nie są częścią wydania. Papier
@@ -83,11 +76,3 @@ Przed jakimkolwiek smoke sprawdź ścieżki, endpointy, wersje, wymagane serwery
 oraz zweryfikowane backupy; nie kieruj testów na produkcję.
 Checkpointy i lokalne ścieżki z listopada 2026 są historycznymi dowodami,
 nie zawartością załączoną do repozytorium ani deklaracją nowych testów runtime.
-
-## Weryfikacja pełnego eksportu — 2026-11-11
-
-Odtworzono wszystkie 50 plików nadrzędnego workspace z manifestu do izolowanego
-katalogu z kopiami źródeł obu pluginów. Pełne `clean verify` zakończyło się
-`BUILD SUCCESS` (122 testy Maven). Audytory/klient i nowy restore mają łącznie
-12 zaliczonych testów Python. W tej publikacji nie powtarzano runtime smoke
-ani nie uruchamiano środowiska produkcyjnego.

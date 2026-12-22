@@ -1,4 +1,8 @@
-# aiSector network plugins
+# LastPlay — Paper i Velocity
+
+Jeden projekt Maven: [Paper (`aiSector/`)](aiSector/),
+[proxy (`VelocityPlugin/`)](VelocityPlugin/) i [wspólne źródła (`shared/`)](shared/).
+[Klonowanie, build i scenariusze do sprawdzenia](WORKSPACE.md).
 
 Lokalny układ `Spawn` / `GameWest` / `GameEast`: [konfiguracja mapy i sektory](aiSector/SECTOR_LAYOUT.md).
 Opcjonalny [silnik Velocity 4.3.1 z InstantTransfer](VelocityPlugin/SEAMLESS_FORK.md) wymaga osobnego buildu.

@@ -6,15 +6,13 @@ pasującymi backendami i plikiem `sector-netty.properties` z mTLS.
 Opcjonalny silnik Velocity 4.3.1 dla Minecrafta 26.3 bez ekranów przy
 przejściach między zgodnymi backendami: [SEAMLESS_FORK.md](SEAMLESS_FORK.md).
 
-**Kompletny workspace (shared, audytory, źródła testów runtime i dokumentacja):** [aiSector/WORKSPACE.md](https://github.com/BusioMeister/aiSector/blob/netty-migration/WORKSPACE.md). Kod proxy i jego unit tests są w `src/`, wspólne źródła do samodzielnego buildu w `build-support/shared/`.
+**Kod obu pluginów i instrukcja przeglądu:** [WORKSPACE.md](../WORKSPACE.md). Wspólne źródła są w [`shared/`](../shared/).
 
 ## Rewrite 2.0 — 2026-11-02
 
 Velocity **4.3.1**, Java **25**. Backend: [aiSector](https://github.com/BusioMeister/aiSector).
 
-Z samodzielnego klonu uruchom `.\build.ps1` (Windows) lub `sh build.sh` (Linux/macOS). Maven Wrapper oraz lokalny snapshot parent/shared są dołączone; skrypt instaluje je przed `clean verify`. Wynik: `target/aiSector-Velocity-2.0.0-SNAPSHOT.jar`.
-
-`build-support/source-manifest.json` zawiera hashe wejść wspólnego modułu. Przy zmianie protokołu publikować oba repozytoria jako zgodny zestaw.
+Z głównego katalogu repozytorium uruchom `.\mvnw.cmd -B -ntp -pl VelocityPlugin -am clean verify` (Windows) lub `sh ./mvnw -B -ntp -pl VelocityPlugin -am clean verify` (Linux/macOS). Wynik: `VelocityPlugin/target/aiSector-Velocity-2.0.0-SNAPSHOT.jar`.
 
 Adresy backendów i forwarding konfiguruj w `velocity.toml`. MongoDB ustawiaj przez właściwości JVM albo zmienne środowiskowe:
 

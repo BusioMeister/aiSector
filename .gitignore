@@ -1,6 +1,8 @@
 # Maven outputs
 **/target/
 **/dependency-reduced-pom.xml
+__pycache__/
+*.py[cod]
 
 # IDE and local machine files
 .idea/

@@ -6,11 +6,6 @@ combat:
   # Replace '*' with commands or prefixes (e.g. 'spawn', 'g dom', 'home', 'sethome', 'ec').
   blocked-commands: ["*"]
 
-redis:
-  host: "127.0.0.1"
-  port: 6380
-  password: ""
-
 mongodb:
   uri: "mongodb://127.0.0.1:27017"
   database: "aisector"

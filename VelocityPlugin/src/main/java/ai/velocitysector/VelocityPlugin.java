@@ -35,7 +35,6 @@ public class VelocityPlugin {
     private volatile boolean shuttingDown;
 
     private final Map<java.util.UUID, PendingTpaRequest> tpaRequests = new ConcurrentHashMap<>();
-    private final Map<String, String> lastMessagerMap = new ConcurrentHashMap<>();
 
     @Inject
     public VelocityPlugin(ProxyServer proxy, Logger logger, @DataDirectory Path dataDirectory) {
@@ -241,7 +240,6 @@ public class VelocityPlugin {
         }
     }
 
-    public Map<String, String> getLastMessagerMap() { return lastMessagerMap; }
     public Map<java.util.UUID, PendingTpaRequest> getTpaRequests() { return tpaRequests; }
 
     private void scheduleProxyTask(Runnable task) {

@@ -4,21 +4,19 @@
 
 Opcjonalny układ zamkniętego spawna i dwóch sektorów jednej mapy: [SECTOR_LAYOUT.md](SECTOR_LAYOUT.md).
 
-**Pełny aktualny kod, narzędzia i dokumentacja workspace:** [WORKSPACE.md](WORKSPACE.md), katalog [`workspace/`](workspace/). Kod proxy jest w [VelocityPlugin](https://github.com/BusioMeister/VelocityPlugin).
+**Kod obu pluginów i instrukcja przeglądu:** [WORKSPACE.md](../WORKSPACE.md). Kod proxy jest w [`VelocityPlugin/`](../VelocityPlugin/).
 
 ## Rewrite 2.0 — 2026-11-02
 
 Paper 26.3, Java **25**. Zgodny moduł proxy: [VelocityPlugin](https://github.com/BusioMeister/VelocityPlugin).
 
-Budowanie z samodzielnego klonu (bez nadrzędnego workspace):
+Budowanie w głównym katalogu repozytorium:
 
 ```powershell
-.\build.ps1
+.\mvnw.cmd -B -ntp -pl aiSector -am clean verify
 ```
 
-Linux/macOS: `sh build.sh`. Wrapper pobiera Maven; skrypt najpierw instaluje lokalny parent POM i zweryfikowany `shared`, potem wykonuje `clean verify` pluginu. Wynik: `target/aiSector-2.0.0-SNAPSHOT.jar`.
-
-`build-support/` zawiera zgodny snapshot źródeł współdzielonych i nadrzędnego POM-u; nie wymaga trzeciego prywatnego repozytorium ani pobierania własnych artefaktów z Maven Central. `source-manifest.json` zapisuje hashe wejść publikacji. Przy zmianach wspólnego protokołu aktualizować oba repozytoria razem.
+Linux/macOS: `sh ./mvnw -B -ntp -pl aiSector -am clean verify`. Wynik: `aiSector/target/aiSector-2.0.0-SNAPSHOT.jar`.
 
 Konfiguracja backendu: `src/main/resources/config.yml` to szablon bez sekretów. Skonfiguruj nazwę sektora, MongoDB, Netty/mTLS i forwarding. MySQL domyślnie wyłączony. `/spawn` publiczny, `/msg` i `/reply` nieaktywne; lokalny edytowalny invsee zachowany. [Konfiguracja układu sektorów](SECTOR_LAYOUT.md).
 

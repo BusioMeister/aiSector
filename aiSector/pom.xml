@@ -80,7 +80,7 @@
                         <configuration>
                             <target>
                                 <exec executable="${java.home}/bin/java" failonerror="true">
-                                    <arg file="${project.basedir}/build-support/GenerateBuildId.java"/>
+                                    <arg file="${project.basedir}/tools/GenerateBuildId.java"/>
                                     <arg file="${project.build.outputDirectory}"/>
                                 </exec>
                             </target>
