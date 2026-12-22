@@ -1,35 +1,58 @@
-# aiSector
+# aiSector network plugins
 
-**Start od zera:** [instrukcja wdrożenia trzech sektorów i własnego silnika](deploy/README.md).
+Lokalny układ `Spawn` / `GameWest` / `GameEast`: [konfiguracja mapy i sektory](aiSector/SECTOR_LAYOUT.md).
+Opcjonalny [silnik Velocity 4.3.1 z InstantTransfer](VelocityPlugin/SEAMLESS_FORK.md) wymaga osobnego buildu.
 
-Opcjonalny układ zamkniętego spawna i dwóch sektorów jednej mapy: [SECTOR_LAYOUT.md](SECTOR_LAYOUT.md).
+### Uruchomienie lokalnej kopii na Windows
 
-**Pełny aktualny kod, narzędzia i dokumentacja workspace:** [WORKSPACE.md](WORKSPACE.md), katalog [`workspace/`](workspace/). Kod proxy jest w [VelocityPlugin](https://github.com/BusioMeister/VelocityPlugin).
+Kliknij dwukrotnie **`LASTPLAY.cmd`**. Panel otworzy się pod
+**`http://127.0.0.1:8787`**, a po uruchomieniu trzech sektorów dołącz
+z Minecraft Java 26.3 na **`127.0.0.1:25575`**. Pierwsze uruchomienie
+buduje pluginy i InstantTransfer oraz pobiera zgodne wersje Paper
+i PacketEvents. Potrzebuje Pythona 3.11+, JDK 25, Git for Windows
+i MongoDB Server. Opcjonalne zmienne: `LASTPLAY_JAVA_HOME`,
+`LASTPLAY_MONGOD`, `LASTPLAY_INSTANT_BUILD` (gotowy build forka).
 
-## Rewrite 2.0 — 2026-11-02
+Przyciski w panelu uruchamiają sektory i wyłączają je z zapisem. Jeśli
+proxy działa, naciśnięcie „Wyłącz” przy sektorze najpierw zapisuje całą
+sieć. Pozostałe sektory wracają, a proxy uruchomi się ponownie, gdy
+wszystkie trzy będą dostępne. Światy, bazy i logi pozostają w
+`run/lastplay-no-redis`; pierwsze uruchomienie tworzy świeżą mapę testową.
+Kopia używa MongoDB na `127.0.0.1:27027` oraz Netty do komunikacji.
+Istniejące `run/lastplay-offline` i `run/lastplay-mongo-test` zachowują
+swoje światy i bazy. [Macierz próby ręcznej](aiSector/WORKSPACE.md#próba-ręczna-migracji-nettymongo-na-windows).
 
-Paper 26.3, Java **25**. Zgodny moduł proxy: [VelocityPlugin](https://github.com/BusioMeister/VelocityPlugin).
+The repository contains two separately deployable plugins and a small shared protocol module:
 
-Budowanie z samodzielnego klonu (bez nadrzędnego workspace):
+| Maven module | Runtime | Artifact |
+| --- | --- | --- |
+| `shared` | Shared channel/protocol definitions | Dependency only |
+| `aiSector` | Paper 26.3 server (also usable on compatible forks) | `aiSector/target/aiSector-2.0.0-SNAPSHOT.jar` |
+| `VelocityPlugin` | Velocity 4.3.1 proxy | `VelocityPlugin/target/aiSector-Velocity-2.0.0-SNAPSHOT.jar` |
 
-```powershell
-.\build.ps1
+The root `pom.xml` builds all modules in dependency order. Requires JDK 25 and Maven 3.9+.
+
+```shell
+./mvnw test
+./mvnw package
 ```
 
-Linux/macOS: `sh build.sh`. Wrapper pobiera Maven; skrypt najpierw instaluje lokalny parent POM i zweryfikowany `shared`, potem wykonuje `clean verify` pluginu. Wynik: `target/aiSector-2.0.0-SNAPSHOT.jar`.
+On Windows, use `mvnw.cmd` instead of `./mvnw`.
 
-`build-support/` zawiera zgodny snapshot źródeł współdzielonych i nadrzędnego POM-u; nie wymaga trzeciego prywatnego repozytorium ani pobierania własnych artefaktów z Maven Central. `source-manifest.json` zapisuje hashe wejść publikacji. Przy zmianach wspólnego protokołu aktualizować oba repozytoria razem.
+Paper's sector-specific settings are in the server plugin's `plugins/aiSECTOR/config.yml`.
+Set `this-sector-name` to `Spawn`, `GameWest` or `GameEast` and configure the shared MongoDB there. MySQL
+is disabled unless explicitly enabled; current gameplay features do not use it.
 
-Konfiguracja backendu: `src/main/resources/config.yml` to szablon bez sekretów. Skonfiguruj nazwę sektora, MongoDB, Netty/mTLS i forwarding. MySQL domyślnie wyłączony. `/spawn` publiczny, `/msg` i `/reply` nieaktywne; lokalny edytowalny invsee zachowany. [Konfiguracja układu sektorów](SECTOR_LAYOUT.md).
+Velocity MongoDB connection settings can be provided using JVM properties or
+environment variables:
 
-## Oryginalny opis projektu
+| Setting | JVM property | Environment variable | Default |
+| --- | --- | --- | --- |
+| MongoDB URI | `aisector.mongodb.uri` | `AISECTOR_MONGODB_URI` | `mongodb://127.0.0.1:27017` |
+| MongoDB database | `aisector.mongodb.database` | `AISECTOR_MONGODB_DATABASE` | `users` |
 
-Zaawansowany plugin sektorowy dla serwerów Minecraft
-Witaj w repozytorium projektu aiSector! Jest to kompleksowy system zaprojektowany do zarządzania siecią połączonych serwerów Minecraft (sektorów), stworzony z myślą o płynnej i zintegrowanej rozgrywce na dużą skalę.
+The old `Purpur/` directory under `aiSector` is an upstream Purpur source checkout and is
+not included in the Maven reactor. It is not needed to build either plugin.
 
-O Projekcie i Autorze
-Co wyróżnia ten projekt? Został on stworzony przez pasjonata, który na co dzień nie ma wiele wspólnego z profesjonalnym programowaniem. To podróż i eksperyment, mający na celu sprawdzenie, jak potężne i skomplikowane narzędzia można zbudować, korzystając z nowoczesnych technologii.
-
-Prawie 99% kodu w tym repozytorium zostało wygenerowane przy pomocy zaawansowanych modeli sztucznej inteligencji, takich jak Gemini 2.5 Pro oraz ChatGPT 4.0 i 5.0.(Nawet to co teraz czytsz) Cały proces polegał na iteracyjnym zadawaniu pytań, opisywaniu problemów i wspólnym debugowaniu z AI, co doprowadziło do powstania tego w pełni funkcjonalnego pluginu.
-
-Projekt jest w pełni darmowy i udostępniony jako open-source. Będę niezwykle szczęśliwy, jeśli zdecydujesz się go użyć, przetestować lub nawet rozwinąć. Każda opinia i wkład są dla mnie niezwykle cenne!
+Both plugins require `sector-netty.properties`, certificates and the matching
+three-sector layout. See [the configuration examples](aiSector/SECTOR_LAYOUT.md#netty-komunikacja-sektor%C3%B3w).
