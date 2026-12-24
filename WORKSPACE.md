@@ -47,6 +47,10 @@ od ukończenia usuwania zależności w kodzie.
    po upływie blokady przejścia. `/sektor <TwójNick>` powinien za każdym
    razem pokazać właściwy sektor; ekwipunek, zbroja, XP, aktywny slot i
    lot mają się zachować.
+   Sprawdź też `/spawn` z GameWest: zostaw wcześniej na Spawnie 18 sztuk
+   w slocie 1 i 18 w slocie 3. Na GameWest połącz je w 36 w slocie 2 i
+   wybierz go. Po powrocie pierwszy pokazany hotbar ma już mieć nowy układ
+   i zaznaczony slot 2, bez mignięcia starego układu lub innego slotu.
 3. Z drugim graczem sprawdź `/tpa <nick>` i `/tpaccept` (raz na tym
    samym, raz na różnych sektorach). Na różnych sektorach wykonaj też
    `/tp <nick>`, `/s <nick>` oraz `/send <nick> GameEast` (gdy jest na

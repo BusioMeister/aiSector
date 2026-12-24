@@ -13,7 +13,6 @@ import ai.aisector.sectors.RandomSurfaceLanding;
 import ai.aisector.user.User;
 import ai.aisector.user.PlayerFlight;
 import ai.aisector.user.UserManager;
-import ai.aisector.utils.HotbarSlotSync;
 import ai.aisector.utils.BukkitTaskScheduler;
 import ai.aisector.utils.InventorySerializer;
 import ai.aisector.utils.MessageUtil;
@@ -113,8 +112,32 @@ public class PlayerDataListener implements Listener {
     public void chooseTransferSpawn(AsyncPlayerSpawnLocationEvent event) {
         UUID uuid = event.getConnection().getProfile().getId();
         if (uuid == null || Bukkit.isPrimaryThread()) return;
+        SectorTransfers.Transfer transfer = null;
+        boolean holdInventory;
         try {
-            String target = previewTarget(uuid).get(300, TimeUnit.MILLISECONDS);
+            transfer = plugin.getDurableSeams().read(uuid).get(300, TimeUnit.MILLISECONDS);
+            holdInventory = hasArrivingTransfer(transfer);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            holdInventory = true;
+        } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException | RuntimeException unavailable) {
+            // The join path retries the read. Do not send local inventory while the outcome is unknown.
+            holdInventory = true;
+        }
+        if (holdInventory) {
+            try {
+                ArrivalInventorySync.hold(event.getConnection());
+            } catch (RuntimeException error) {
+                plugin.getLogger().log(java.util.logging.Level.SEVERE, "Could not protect arrival inventory for " + uuid, error);
+                event.getConnection().disconnect(Component.text(Messages.text(
+                        "player-data-listener.nie-udalo-sie-bezpiecznie-wczytac-danych-sieciowych")));
+                return;
+            }
+        }
+        if (transfer == null || transfer.phase() != SectorTransfers.Phase.ROUTING
+                || !isDurableDestination(transfer) || transfer.payload() == null) return;
+        try {
+            String target = transfer.payload().target();
             if (target == null || target.length() > 1024) return;
             var json = gson.fromJson(target, com.google.gson.JsonObject.class);
             if (json == null) return;
@@ -140,12 +163,6 @@ public class PlayerDataListener implements Listener {
         } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException | RuntimeException unavailable) {
             // This is an optimization only. Join will load and validate the complete transfer normally.
         }
-    }
-
-    private CompletableFuture<String> previewTarget(UUID playerUuid) {
-        return plugin.getDurableSeams().read(playerUuid).thenApply(transfer ->
-                transfer != null && transfer.phase() == SectorTransfers.Phase.ROUTING && isDurableDestination(transfer)
-                        && transfer.payload() != null ? transfer.payload().target() : null);
     }
 
     private static boolean isSurfaceTarget(com.google.gson.JsonObject target) {
@@ -192,13 +209,17 @@ public class PlayerDataListener implements Listener {
     private CompletableFuture<JoinNetworkState> loadNetworkState(UUID playerUuid) {
         var seams = plugin.getDurableSeams();
         return seams.read(playerUuid).thenCompose(transfer -> {
-            if (transfer == null || !transfer.active() || transfer.phase() == SectorTransfers.Phase.PREPARED)
+            if (!hasArrivingTransfer(transfer))
                 return CompletableFuture.completedFuture(new JoinNetworkState(null, null, null, null, null, null));
             if (!isDurableDestination(transfer))
                 throw new IllegalStateException("Backend does not own active transfer " + transfer.route().operation());
             return CompletableFuture.completedFuture(new JoinNetworkState(null, null, null, null, null,
                     new DurableArrival(transfer, null, false, null)));
         });
+    }
+
+    private static boolean hasArrivingTransfer(SectorTransfers.Transfer transfer) {
+        return transfer != null && transfer.active() && transfer.phase() != SectorTransfers.Phase.PREPARED;
     }
 
     private boolean isDurableDestination(SectorTransfers.Transfer transfer) {
@@ -579,9 +600,15 @@ public class PlayerDataListener implements Listener {
                           scheduleMainThread(() -> {
                               if (!isCurrentSession(player)) return;
                               if (error == null) {
-                                  userManager.finishArrival(player);
-                                  if (state.durable() != null && restored != null)
-                                      new HotbarSlotSync(plugin).ensureSelectedSlot(player, restored.heldSlot());
+                                   try {
+                                       ArrivalInventorySync.publish(player, state.durable() != null);
+                                   } catch (RuntimeException syncError) {
+                                       plugin.getLogger().log(java.util.logging.Level.SEVERE,
+                                               "Could not synchronize arrival inventory for " + player.getUniqueId(), syncError);
+                                       player.kickPlayer(Messages.text("player-data-listener.nie-udalo-sie-bezpiecznie-wczytac-danych-sieciowych"));
+                                       return;
+                                   }
+                                   userManager.finishArrival(player);
                                   if (Boolean.TRUE.equals(restoredBackup))
                                       player.sendMessage(Messages.text("player-data-listener.twoj-ekwipunek-z-backupu-zostal-przywrocony"));
                               }
@@ -592,8 +619,6 @@ public class PlayerDataListener implements Listener {
                              }
                          }));
                 plugin.getGuildTagManager().updateTagsFor(player);
-                 if (restored != null && state.durable() == null)
-                     new HotbarSlotSync(plugin).ensureSelectedSlot(player, restored.heldSlot());
                 sendWelcomePackage(player, state.respawnMarker());
                 if (consumedForced) player.sendMessage(Messages.text("player-data-listener.zostales-przeniesiony-na-sektor", state.forcedSector()));
             };
@@ -613,7 +638,6 @@ public class PlayerDataListener implements Listener {
             playerData = SeamSaveReceipt.playerDataPath(player.getUniqueId());
             if (!arrival.recovered()) {
                 if (restored == null) throw new IllegalStateException("Seam inventory was not applied");
-                player.getInventory().setHeldItemSlot(restored.heldSlot());
                 SeamSaveReceipt.mark(player, route.operation());
                 player.saveData();
             }
@@ -776,6 +800,7 @@ public class PlayerDataListener implements Listener {
         player.getInventory().setContents(inventoryContents);
         player.getInventory().setArmorContents(armorContents);
         player.getInventory().setItemInOffHand(offhandItem);
+        player.getInventory().setHeldItemSlot(heldSlot);
         for (PotionEffect currentEffect : player.getActivePotionEffects()) {
             player.removePotionEffect(currentEffect.getType());
         }
