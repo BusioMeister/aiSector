@@ -247,6 +247,7 @@ public class SectorPlugin extends JavaPlugin {
         getCommand("tp").setTabCompleter(new TpTabCompleter());
         getCommand("s").setTabCompleter(new TpTabCompleter());
         getCommand("tpa").setTabCompleter(new TpTabCompleter());
+        getCommand("send").setTabCompleter(new TpTabCompleter());
         getCommand("sektor").setTabCompleter(new TpTabCompleter());
 
         getCommand("ban").setTabCompleter(new TpTabCompleter());
@@ -299,6 +300,9 @@ public class SectorPlugin extends JavaPlugin {
         getServer().getPluginManager().registerEvents(respawnListener, this);
         onSectorNotice(SectorQuery.Kind.GLOBAL_SPAWN_CHANGED, ignored -> respawnListener.invalidateGlobalSpawn());
         getServer().getPluginManager().registerEvents(new VanishPlayerListener(this,vanishManager), this);
+        var operatorSync = new ai.aisector.listeners.OperatorSyncListener(this);
+        getServer().getPluginManager().registerEvents(operatorSync, this);
+        onSectorNotice(SectorQuery.Kind.OP_SYNC, operatorSync::receive);
         deathListener = new PlayerDeathListener(this, mongoDBManager, sectorManager);
         getServer().getPluginManager().registerEvents(deathListener, this);
         combatLogout = new CombatLogoutListener(this);

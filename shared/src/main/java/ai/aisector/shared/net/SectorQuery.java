@@ -8,7 +8,7 @@ public record SectorQuery(UUID id, Kind kind, String argument) {
     public enum Kind {
         SECTOR_GUI(1), ONLINE_UUID(2), WEATHER(3), TIME(4), RELOAD_MESSAGES(5), DEATH(6), WAYPOINT(7),
         SHUTDOWN_ACTION(8), SHUTDOWN_ACK(9), MODERATION(10), MAINTENANCE(11),
-         GUILD_CHANGED(12), GUILD_DELETED(13), PLAYER_SECTOR(14), ALERT(16),
+         GUILD_CHANGED(12), GUILD_DELETED(13), PLAYER_SECTOR(14), OP_SYNC(15), ALERT(16),
         TPA_REQUEST(17), TPA_ACCEPT(18), TPA_LOCAL(19), TPA_WARMUP(20),
         ADMIN_TP_REQUEST(21), ADMIN_TP_LOOKUP(22), ADMIN_TP_LOCATION(23), SUMMON_REQUEST(24), SEND_REQUEST(25),
          TRANSFER_CANCEL(26), TRANSFER_SESSION(28), DURABLE_SEAM(29), GLOBAL_SPAWN_CHANGED(30),
@@ -34,6 +34,7 @@ public record SectorQuery(UUID id, Kind kind, String argument) {
                 case 12 -> GUILD_CHANGED;
                 case 13 -> GUILD_DELETED;
                 case 14 -> PLAYER_SECTOR;
+                case 15 -> OP_SYNC;
                 case 16 -> ALERT;
                 case 17 -> TPA_REQUEST;
                 case 18 -> TPA_ACCEPT;
@@ -57,7 +58,8 @@ public record SectorQuery(UUID id, Kind kind, String argument) {
         public boolean isNotice() {
             return switch (this) {
                 case WEATHER, TIME, RELOAD_MESSAGES, DEATH, WAYPOINT, SHUTDOWN_ACTION, GUILD_CHANGED, GUILD_DELETED, ALERT,
-                      TPA_LOCAL, TPA_WARMUP, ADMIN_TP_LOOKUP, TRANSFER_CANCEL, GLOBAL_SPAWN_CHANGED, DURABLE_ADMIN_SAVE -> true;
+                      TPA_LOCAL, TPA_WARMUP, ADMIN_TP_LOOKUP, TRANSFER_CANCEL, GLOBAL_SPAWN_CHANGED, DURABLE_ADMIN_SAVE,
+                      OP_SYNC -> true;
                 default -> false;
             };
         }
@@ -78,7 +80,7 @@ public record SectorQuery(UUID id, Kind kind, String argument) {
                  case DURABLE_SEAM, DURABLE_RETURN, DURABLE_ADMIN_SAVE -> SectorTransferRequest.parse(argument) != null;
                 case TPA_REQUEST, ADMIN_TP_REQUEST, ADMIN_TP_LOOKUP -> argument.length() <= 256 && !argument.isBlank();
                  case SEND_REQUEST, TRANSFER_CANCEL -> argument.length() <= 512 && !argument.isBlank();
-                case TPA_ACCEPT, TPA_LOCAL, TPA_WARMUP, ADMIN_TP_LOCATION, SUMMON_REQUEST ->
+                 case TPA_ACCEPT, TPA_LOCAL, TPA_WARMUP, ADMIN_TP_LOCATION, SUMMON_REQUEST, OP_SYNC ->
                         argument.length() <= 1024 && !argument.isBlank();
                 case GLOBAL_SPAWN_CHANGED -> "changed".equals(argument);
             };

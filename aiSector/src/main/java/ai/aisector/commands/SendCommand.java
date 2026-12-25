@@ -36,10 +36,6 @@ public class SendCommand implements CommandExecutor {
             sender.sendMessage(Messages.text("send-command.nieprawidlowa-nazwa-gracza-lub-sektora"));
             return true;
         }
-        if (Bukkit.getPlayer(targetName) == null) {
-            sender.sendMessage(Messages.text("send-command.gracz-o-nicku-nie-jest-online-na", targetName));
-        }
-
         // Krok B: Wysyłamy prośbę do Velocity o zorganizowanie transferu.
         JsonObject request = new JsonObject();
         request.addProperty("requesterName", sender.getName());
@@ -47,7 +43,6 @@ public class SendCommand implements CommandExecutor {
         request.addProperty("targetName", targetName);
         request.addProperty("targetSector", targetSector);
 
-        sender.sendMessage(Messages.text("send-command.przetwarzanie-prosby-o-wyslanie-gracza"));
         plugin.publishSectorNotice(ai.aisector.shared.net.SectorQuery.Kind.SEND_REQUEST, request.toString())
                 .whenComplete((subscribers, error) -> BukkitTaskScheduler.execute(plugin, () -> {
                     if (sender instanceof Player player && !player.isOnline()) return;

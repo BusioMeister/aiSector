@@ -17,12 +17,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
 ROOT = Path(__file__).resolve().parents[2]
-RUN = ROOT / "run/lastplay-no-redis"
-INPUT = ROOT / "run/lastplay-offline/inputs"
+RUN = Path(os.environ.get("LASTPLAY_RUN_DIRECTORY", ROOT / "run/lastplay-no-redis")).resolve()
+INPUT = Path(os.environ.get("LASTPLAY_INPUT_DIRECTORY", ROOT / "run/lastplay-offline/inputs")).resolve()
 SECTORS = {"Spawn": 25578, "GameWest": 25576, "GameEast": 25577}
 HOST = "127.0.0.1"
 PORT = 8787
 JOIN, TLS, MONGO = 25575, 25675, 27027
+PROXY_BIND = ("0.0.0.0:25575" if os.environ.get("LASTPLAY_PUBLIC_PROXY") == "1"
+              else "127.0.0.1:25575")
 ORIGIN = f"http://{HOST}:{PORT}"
 MONGO_URI = f"mongodb://{HOST}:{MONGO}"
 DATABASE = "lastplay_offline_panel"
@@ -37,6 +39,10 @@ EVENTS = {
     "spigot": "060087c58ec268eae7dd0eb1f17ac3bea1eaadda1693414141ff64e506091bd7",
     "velocity": "0772f64b51aaf79132c76bb1503707ea0d35433713d5312e67401eaa599d271b",
 }
+FAWE = (
+    "https://cdn.modrinth.com/data/z4HZZnLr/versions/lmHhJ4ZF/FastAsyncWorldEdit-Paper-2.16.3.jar",
+    "ee8c30a18bfc0909cb708f45a6d33c64c3e47b48b5b10d98673987b2cbdc3bce",
+)
 
 
 def command(args, *, cwd=ROOT, env=None, timeout=60, log=None):
@@ -163,6 +169,8 @@ class LastPlay:
         self.proxy_jar, instant, agent = self.instant_jars(fork)
         self.paper = INPUT / "paper.jar"
         download(self.paper, BUILD[0].format(sha=BUILD[1]), BUILD[1])
+        fawe = INPUT / "FastAsyncWorldEdit-Paper-2.16.3.jar"
+        download(fawe, *FAWE)
         for role, sha in EVENTS.items():
             name = f"packetevents-{role}-2.14.0.jar"
             download(INPUT / name, f"https://github.com/retrooper/packetevents/releases/download/v2.14.0/{name}", sha)
@@ -205,18 +213,21 @@ class LastPlay:
                        f"private-key=tls/{role}-key.pem\ntrusted-ca=tls/ca.pem\n")
             if proxy:
                 options += "".join(f"sector.{s}=tls/{s}.pem\n" for s in SECTORS)
-                config_data = ('config-version = "2.9"\nbind = "127.0.0.1:25575"\nonline-mode = false\n'
+                config_data = (f'config-version = "2.9"\nbind = "{PROXY_BIND}"\nonline-mode = false\n'
                                'force-key-authentication = false\nplayer-info-forwarding-mode = "modern"\n'
                                'forwarding-secret-file = "forwarding.secret"\n[servers]\n'
                                + "".join(f'{s} = "{HOST}:{p}"\n' for s, p in SECTORS.items())
                                + 'try = ["Spawn"]\n[forced-hosts]\n"127.0.0.1" = ["Spawn"]\n')
                 self.fixed_config(directory / "velocity.toml", config_data)
-                shutil.copyfile(ROOT / "VelocityPlugin/target/aiSector-Velocity-2.0.0-SNAPSHOT.jar",
+                shutil.copyfile(ROOT / "VelocityPlugin/target/aiSector-Velocity-2.0.0.jar",
                                 directory / "plugins/VelocityPlugin.jar")
                 shutil.copyfile(instant, directory / "plugins/InstantTransfer.jar")
                 events = INPUT / "packetevents-velocity-2.14.0.jar"
             else:
                 self.configure_backend(role, directory, config, forwarding, agent)
+                fawe_target = directory / "plugins" / "FastAsyncWorldEdit.jar"
+                if not fawe_target.exists():
+                    shutil.copyfile(fawe, fawe_target)
                 events = INPUT / "packetevents-spigot-2.14.0.jar"
             self.fixed_config(config / "sector-netty.properties", options)
             shutil.copyfile(events, directory / "plugins" / events.name)
@@ -224,8 +235,20 @@ class LastPlay:
     @staticmethod
     def fixed_config(path, data):
         put_once(path, data)
-        if path.read_text(encoding="utf-8") != data:
-            raise RuntimeError(f"Zmieniono konfigurację zarządzaną przez panel: {path.relative_to(RUN)}")
+        current = path.read_text(encoding="utf-8")
+        if current == data:
+            return
+        if path.name == "velocity.toml":
+            current_lines = current.splitlines()
+            wanted_lines = data.splitlines()
+            current_bind = [line for line in current_lines if line.startswith("bind = ")]
+            wanted_bind = [line for line in wanted_lines if line.startswith("bind = ")]
+            if (len(current_bind) == len(wanted_bind) == 1
+                    and [line for line in current_lines if not line.startswith("bind = ")]
+                    == [line for line in wanted_lines if not line.startswith("bind = ")]):
+                path.write_text(data, encoding="utf-8")
+                return
+        raise RuntimeError(f"Zmieniono konfigurację zarządzaną przez panel: {path.relative_to(RUN)}")
 
     def configure_backend(self, role, directory, config, forwarding, agent):
         cfg = (f'this-sector-name: "{role}"\n'
@@ -246,7 +269,7 @@ class LastPlay:
         put_once(directory / "server.properties", properties)
         self.require_lines(directory / "server.properties", properties.splitlines()[:4])
         put_once(directory / "eula.txt", "eula=true\n")
-        shutil.copyfile(ROOT / "aiSector/target/aiSector-2.0.0-SNAPSHOT.jar", directory / "plugins/aiSector.jar")
+        shutil.copyfile(ROOT / "aiSector/target/aiSector-2.0.0.jar", directory / "plugins/aiSector.jar")
         shutil.copyfile(agent, directory / "plugins/InstantTransferAgent.jar")
 
     @staticmethod
@@ -379,7 +402,8 @@ def main():
     service = LastPlay()
     token = secrets.token_urlsafe(32)
     page = (Path(__file__).with_name("lastplay_panel.html")).read_text(encoding="utf-8")
-    page = page.replace("PANEL_TOKEN", token).replace("PANEL_RUN_DIRECTORY", RUN.relative_to(ROOT).as_posix())
+    run_label = Path(os.path.relpath(RUN, ROOT)).as_posix()
+    page = page.replace("PANEL_TOKEN", token).replace("PANEL_RUN_DIRECTORY", run_label)
 
     class Handler(BaseHTTPRequestHandler):
         def reply(self, body, content_type, status=200):

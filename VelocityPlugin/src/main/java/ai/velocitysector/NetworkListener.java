@@ -489,6 +489,15 @@ final class NetworkListener {
                 acceptNettyAdminLocation(sourceSector, gson.fromJson(query.argument(), JsonObject.class));
                 yield "1";
             }
+            case OP_SYNC -> {
+                var data = gson.fromJson(query.argument(), JsonObject.class);
+                UUID.fromString(data.get("uuid").getAsString());
+                if (!data.get("name").getAsString().matches("[A-Za-z0-9_]{1,16}")
+                        || !data.get("operator").isJsonPrimitive()
+                        || !data.get("operator").getAsJsonPrimitive().isBoolean())
+                    throw new IllegalArgumentException("Invalid operator update");
+                yield Integer.toString(sectorStats.relay(query));
+            }
             case SUMMON_REQUEST, SEND_REQUEST -> {
                 var data = gson.fromJson(query.argument(), JsonObject.class);
                 validatePlayerName(data, "targetName");

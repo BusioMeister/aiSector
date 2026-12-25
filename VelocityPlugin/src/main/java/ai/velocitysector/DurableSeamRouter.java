@@ -138,6 +138,11 @@ final class DurableSeamRouter {
                     && !previous.route().sourceSession().equals(route.sourceSession()))
                 return transfers.cancelPrepared(previous.route()).thenCompose(cancelled -> cancelled
                         ? transfers.prepare(route, previous.route().operation(), payload) : CompletableFuture.completedFuture(false));
+            if (previous.phase() == SectorTransfers.Phase.PREPARED && previous.payload() != null
+                    && previous.payload().snapshot() == null
+                    && !administrative.containsKey(previous.route().operation()))
+                return transfers.cancelPrepared(previous.route()).thenCompose(cancelled -> cancelled
+                        ? transfers.prepare(route, previous.route().operation(), payload) : CompletableFuture.completedFuture(false));
             return CompletableFuture.completedFuture(false);
         });
     }

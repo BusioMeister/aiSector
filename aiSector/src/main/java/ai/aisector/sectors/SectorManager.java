@@ -352,7 +352,14 @@ public class SectorManager {
         var users = plugin.getUserManager();
         if (player == null || !player.isOnline() || users.isArriving(player) || users.isTransferPending(player)
                 || (isLockedSpawnBackend() && !SectorTransferRequest.ADMIN_SUMMON.equals(route.exit())
-                && !(SectorTransferRequest.ADMIN_TP.equals(route.exit()) && player.isOp()))) return;
+                && !SectorTransferRequest.ADMIN_SEND.equals(route.exit())
+                && !(SectorTransferRequest.ADMIN_TP.equals(route.exit()) && player.isOp()))) {
+            transfers.cancelPrepared(route).whenComplete((cancelled, error) -> {
+                if (error != null) plugin.getLogger().warning("Could not release rejected administrative transfer "
+                        + route.operation() + ": " + error.getMessage());
+            });
+            return;
+        }
 
         final String snapshot;
         try {

@@ -190,6 +190,10 @@ public final class GuildTools implements Listener, CommandExecutor {
     }
 
     private void ping(Player player) {
+        if (!WaypointDisplayPolicy.isGameSector(sector)) {
+            player.sendMessage(Messages.text("guild-panel.waypoint-only-game-sectors"));
+            return;
+        }
         Guild guild = guilds.getGuildByMember(player.getUniqueId());
         if (guild == null || guilds.permissionsRefreshing(guild.getTag()) || guilds.isPersistencePending(guild.getTag())
                 || !guild.allows(player.getUniqueId(), GuildRank.Right.WAYPOINT)) {
@@ -317,6 +321,17 @@ public final class GuildTools implements Listener, CommandExecutor {
         long now = System.currentTimeMillis();
         waypoints.values().removeIf(point -> point.expires() <= now);
         waypointRemovals.entrySet().removeIf(entry -> now - entry.getValue() > WAYPOINT_MILLIS);
+        if (!WaypointDisplayPolicy.isGameSector(sector)) {
+            waypointBars.forEach((viewerId, bars) -> {
+                Player viewer = Bukkit.getPlayer(viewerId);
+                if (viewer != null) bars.values().forEach(viewer::hideBossBar);
+            });
+            waypointBars.clear();
+            waypointDisplays.values().forEach(displays ->
+                    displays.values().forEach(TextDisplay::remove));
+            waypointDisplays.clear();
+            return;
+        }
         waypointBars.entrySet().removeIf(entry -> {
             Player player = Bukkit.getPlayer(entry.getKey());
             if (player != null) return false;

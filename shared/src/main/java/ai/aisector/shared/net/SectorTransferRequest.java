@@ -62,7 +62,7 @@ public record SectorTransferRequest(UUID player, String destination, String exit
     public static boolean isAdminRoute(String source, String destination, String route) {
         return isAdminKind(route) && source != null && !source.equals(destination)
                 && (isGameSector(destination) || "Spawn".equals(destination))
-                && (isGameSector(source) || ("Spawn".equals(source) && !ADMIN_SEND.equals(route)));
+                && (isGameSector(source) || "Spawn".equals(source));
     }
 
     public static boolean isGameSector(String sector) {
