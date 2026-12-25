@@ -11,7 +11,10 @@ import com.google.common.io.ByteArrayDataOutput;
 import com.google.common.io.ByteStreams;
 import com.google.gson.JsonObject;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.event.ClickEvent;
+import net.kyori.adventure.text.event.HoverEvent;
 import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Location;
@@ -1030,7 +1033,15 @@ public class GuildCommand implements CommandExecutor {
             actor.sendMessage(Messages.text("guild-command.wyslales-zaproszenie-do-gildii-dla", ChatColor.GREEN, tag, targetName));
             Player currentTarget = Bukkit.getPlayer(targetUuid);
             if (currentTarget != null) {
-                currentTarget.sendMessage(Messages.text("guild-command.otrzymales-zaproszenie-do-gildii-uzyj-gildia-akceptuj", ChatColor.YELLOW, tag, guild.getName(), tag));
+                Component invite = LegacyComponentSerializer.legacySection().deserialize(
+                        Messages.text("guild-command.otrzymales-zaproszenie-do-gildii-uzyj-gildia-akceptuj",
+                                ChatColor.YELLOW, tag, guild.getName(), tag));
+                Component joinButton = LegacyComponentSerializer.legacySection().deserialize(
+                                Messages.text("guild-command.invite-click-join"))
+                        .clickEvent(ClickEvent.runCommand("/gildia akceptuj " + tag))
+                        .hoverEvent(HoverEvent.showText(Component.text(
+                                Messages.text("guild-command.invite-click-join-hover", guild.getName()))));
+                currentTarget.sendMessage(invite.append(Component.space()).append(joinButton));
             }
         }, guild);
     }

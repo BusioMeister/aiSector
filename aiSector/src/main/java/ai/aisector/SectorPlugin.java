@@ -287,6 +287,7 @@ public class SectorPlugin extends JavaPlugin {
         getServer().getPluginManager().registerEvents(new UserDataListener(this), this);
         getServer().getPluginManager().registerEvents(new PlayerDataListener(this), this);
         getServer().getPluginManager().registerEvents(new PlayerListener(this), this);
+        new ai.aisector.sectors.SpawnMobControl(this, sectorManager);
         tabList = new ai.aisector.tab.NetworkTabList(this, miningLevelManager);
         getServer().getPluginManager().registerEvents(tabList, this);
         tabList.start();

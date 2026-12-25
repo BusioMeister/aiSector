@@ -10,6 +10,7 @@ import ai.aisector.sectors.SectorArrival;
 import ai.aisector.sectors.SectorManager;
 import ai.aisector.sectors.SeamCrossingCooldown;
 import ai.aisector.sectors.WorldBorderManager;
+import ai.aisector.task.TeleportWarmupRegistry;
 import ai.aisector.user.UserManager;
 import ai.aisector.utils.BukkitTaskScheduler;
 import org.bukkit.Bukkit;
@@ -81,6 +82,11 @@ public class PlayerListener implements Listener {
         Bukkit.getScheduler().runTaskLater(plugin, () -> {
             if (isCurrentSession(player)) plugin.getScoreboardManager().createBoard(player);
         }, 10L);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void cancelTeleportWarmupOnMovement(PlayerMoveEvent event) {
+        TeleportWarmupRegistry.cancelWarmupForMovement(event.getPlayer(), event.getFrom(), event.getTo());
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)

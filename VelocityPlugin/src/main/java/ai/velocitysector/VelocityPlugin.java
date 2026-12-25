@@ -54,8 +54,8 @@ public class VelocityPlugin {
         ServerListMotd motd = new ServerListMotd(dataDirectory, logger);
         proxy.getEventManager().register(this, motd);
         if (Boolean.getBoolean("aisector.localOfflineSkins")) {
-            proxy.getEventManager().register(this, new LocalOfflineSkins(proxy));
-            logger.info("Local offline skin lookup enabled (loopback only).");
+            proxy.getEventManager().register(this, new LocalOfflineSkins());
+            logger.warn("Offline premium-name skin/cape lookup enabled for all players; premium nicknames can be impersonated.");
         }
         proxy.getCommandManager().register(proxy.getCommandManager().metaBuilder("motd").plugin(this).build(), motd);
         onlinePlayersListener = new OnlinePlayersListener();

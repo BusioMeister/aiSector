@@ -19,7 +19,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 
-public class BaseTeleportWarmupTask extends BukkitRunnable {
+public class BaseTeleportWarmupTask extends BukkitRunnable implements MovementCancellableWarmup {
 
     private static final Gson GSON = new Gson();
 
@@ -119,13 +119,20 @@ public class BaseTeleportWarmupTask extends BukkitRunnable {
             cancel();
             return;
         }
-        if (player.getLocation().distanceSquared(startLocation) > 1.0) {
-            player.sendMessage(Messages.text("base-teleport-warmup-task.teleportacja-anulowana-ruszyles-sie"));
-            cancel();
+        if (TeleportMovementPolicy.hasMoved(startLocation, player.getLocation())) {
+            cancelForMovement();
             return;
         }
 
         if (!countdown.show(player, bossBar)) teleportNow();
+    }
+
+    @Override
+    public void cancelForMovement() {
+        if (isCurrentSession()) {
+            player.sendMessage(Messages.text("base-teleport-warmup-task.teleportacja-anulowana-ruszyles-sie"));
+        }
+        cancel();
     }
 
     @Override

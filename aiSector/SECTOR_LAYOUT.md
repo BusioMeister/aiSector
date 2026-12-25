@@ -4,7 +4,7 @@ Opcjonalny profil `src/main/resources/sectors-locked-spawn.yml`:
 
 | Backend | X (bloki) | Z (bloki) |
 |---|---|---|
-| `Spawn` | 2000–2099 | 2000–2099 |
+| `Spawn` | 1925–2224 | 1925–2224 |
 | `GameWest` | −500 do −1 | −500–499 |
 | `GameEast` | 0–499 | −500–499 |
 
@@ -17,7 +17,7 @@ zapisu plików świata ani replikacji bloków przez plugin.
    (nie linkuj obu do tego samego katalogu). Zachowaj pozycje, seed i ustawienia
    generatora. Przed startem wygeneruj obszar gry i okolice granicy na obu kopiach.
 2. `Spawn` otrzymuje osobny zapis świata; ustaw `/setworldspawn` wewnątrz
-   jego zakresu, np. `2050 <bezpieczne Y> 2050`. Zgodność `spawn-world`
+   jego zakresu, np. `2075 <bezpieczne Y> 2075`. Zgodność `spawn-world`
    i `game-world` oznacza zgodność nazw Bukkit na odpowiednich backendach,
    nie ten sam zapis dyskowy. Jeżeli `/spawn` i globalny respawn mają wracać
    na ten backend, ustaw też istniejącą komendą `/setspawnsector` pozycję globalną.

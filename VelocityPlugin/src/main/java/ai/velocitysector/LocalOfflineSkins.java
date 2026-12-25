@@ -5,7 +5,6 @@ import com.google.gson.JsonParser;
 import com.velocitypowered.api.event.EventTask;
 import com.velocitypowered.api.event.Subscribe;
 import com.velocitypowered.api.event.player.GameProfileRequestEvent;
-import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.util.GameProfile;
 
 import java.net.URI;
@@ -21,19 +20,15 @@ import java.util.concurrent.TimeUnit;
 
 final class LocalOfflineSkins {
     private record Cache(Optional<GameProfile.Property> skin, long until) {}
-    private final ProxyServer proxy;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
     private final ConcurrentHashMap<String, Cache> cache = new ConcurrentHashMap<>();
 
-    LocalOfflineSkins(ProxyServer proxy) { this.proxy = proxy; }
+    LocalOfflineSkins() {}
 
     @Subscribe
     public EventTask onProfile(GameProfileRequestEvent event) {
-        var bind = proxy.getBoundAddress();
         String name = event.getUsername();
-        if (event.isOnlineMode() || !bind.getAddress().isLoopbackAddress()
-                || !event.getConnection().getRemoteAddress().getAddress().isLoopbackAddress()
-                || !name.matches("[A-Za-z0-9_]{1,16}")) return null;
+        if (!shouldLookup(event.isOnlineMode(), name)) return null;
         String key = name.toLowerCase(Locale.ROOT);
         Cache cached = cache.get(key);
         if (cached != null && cached.until() - System.nanoTime() > 0) {
@@ -59,6 +54,10 @@ final class LocalOfflineSkins {
                         continuation.resume();
                     }
                 }));
+    }
+
+    static boolean shouldLookup(boolean onlineMode, String name) {
+        return !onlineMode && name != null && name.matches("[A-Za-z0-9_]{1,16}");
     }
 
     private void apply(GameProfileRequestEvent event, GameProfile.Property skin) {

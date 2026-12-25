@@ -2,6 +2,7 @@ package ai.aisector.task;
 
 import ai.aisector.utils.Messages;
 
+import org.bukkit.Location;
 import org.bukkit.entity.Player;
 import org.bukkit.scheduler.BukkitRunnable;
 
@@ -65,6 +66,12 @@ public final class TeleportWarmupRegistry {
         UUID id = player.getUniqueId();
         Object operation = ACTIVE.get(id);
         if (operation instanceof BukkitRunnable task && ACTIVE.remove(id, operation)) task.cancel();
+    }
+
+    public static void cancelWarmupForMovement(Player player, Location from, Location to) {
+        if (!TeleportMovementPolicy.hasMoved(from, to)) return;
+        Object operation = ACTIVE.get(player.getUniqueId());
+        if (operation instanceof MovementCancellableWarmup warmup) warmup.cancelForMovement();
     }
 
     public static boolean isExecuting(Player player) {

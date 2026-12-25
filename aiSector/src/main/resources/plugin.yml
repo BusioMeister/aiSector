@@ -27,7 +27,8 @@ commands:
     aliases: [g]
     usage: /gildia
   vserver:
-    description: przrwa techniczna
+      description: przrwa techniczna
+      permission: aisector.server.maintenance
   kick:
     description: Wyrzuca gracza z sieci
     usage: /kick <nick> <powód>
@@ -180,6 +181,9 @@ permissions:
     default: op
   aisector.astats:
     description: Allows editing combat and ranking statistics.
+    default: op
+  aisector.server.maintenance:
+    description: Allows starting and ending server maintenance.
     default: op
   aisector.command.pastetest:
     description: Allows testing schematic pastes.

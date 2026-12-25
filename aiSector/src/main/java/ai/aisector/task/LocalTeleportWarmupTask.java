@@ -15,7 +15,7 @@ import org.bukkit.boss.BossBar;
 import org.bukkit.entity.Player;
 import org.bukkit.scheduler.BukkitRunnable;
 
-public class LocalTeleportWarmupTask extends BukkitRunnable {
+public class LocalTeleportWarmupTask extends BukkitRunnable implements MovementCancellableWarmup {
 
     private final Player player;
     private final SectorPlugin plugin;
@@ -76,13 +76,20 @@ public class LocalTeleportWarmupTask extends BukkitRunnable {
             cancel();
             return;
         }
-        if (player.getLocation().distanceSquared(startLocation) > 1.0) {
-            player.sendMessage(Messages.text("local-teleport-warmup-task.teleportacja-anulowana-ruszyles-sie"));
-            cancel();
+        if (TeleportMovementPolicy.hasMoved(startLocation, player.getLocation())) {
+            cancelForMovement();
             return;
         }
 
         if (!countdown.show(player, bossBar)) teleportPlayer();
+    }
+
+    @Override
+    public void cancelForMovement() {
+        if (isCurrentSession()) {
+            player.sendMessage(Messages.text("local-teleport-warmup-task.teleportacja-anulowana-ruszyles-sie"));
+        }
+        cancel();
     }
 
     @Override

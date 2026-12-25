@@ -8,10 +8,10 @@ locked-spawn:
 sectors:
   # Separate backend/world save; place its world spawn inside these coordinates.
   Spawn:
-    minX: 2000
-    maxX: 2099
-    minZ: 2000
-    maxZ: 2099
+    minX: 1925
+    maxX: 2224
+    minZ: 1925
+    maxZ: 2224
   # Both game backends use independent copies of the same map, preserving coordinates.
   GameWest:
     minX: -500
