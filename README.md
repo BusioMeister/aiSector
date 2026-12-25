@@ -31,8 +31,8 @@ The repository contains two separately deployable plugins and a small shared pro
 | Maven module | Runtime | Artifact |
 | --- | --- | --- |
 | `shared` | Shared channel/protocol definitions | Dependency only |
-| `aiSector` | Paper 26.3 server (also usable on compatible forks) | `aiSector/target/aiSector-2.0.0-SNAPSHOT.jar` |
-| `VelocityPlugin` | Velocity 4.3.1 proxy | `VelocityPlugin/target/aiSector-Velocity-2.0.0-SNAPSHOT.jar` |
+| `aiSector` | Paper 26.3 server (also usable on compatible forks) | `aiSector/target/aiSector-2.0.0.jar` |
+| `VelocityPlugin` | Velocity 4.3.1 proxy | `VelocityPlugin/target/aiSector-Velocity-2.0.0.jar` |
 
 The root `pom.xml` builds all modules in dependency order. Requires JDK 25 and Maven 3.9+.
 
